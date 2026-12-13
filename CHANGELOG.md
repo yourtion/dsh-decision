@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning
 follows [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-13
+
+### Added
+
+- Decision can register the dsh Auto preset independently. It checks the
+  provider on selection or restore, reviews tool and nested program calls,
+  and requires a matching decision before execution. Auto uses Full Access
+  and requires explicit enforcement. Disable any other Auto integration first.
+- The native dsh Web plugin page supports provider selection, timeout,
+  permissions, failure handling and optional tool context. It shows review
+  latency, policy outcomes and host approval rates since activation.
+- Add six Jev evaluation cases covering review context and authorization.
+
+### Changed
+
+- Target dsh 0.3.0-rc.1 and require Cordis ^4.2.0. The core bundle still
+  defaults to Native and Shadow. The official Auto Review package is only
+  used in compatibility tests.
+- Preserve downstream denials, cancellations and human prompts. Distinguish
+  user instructions from delegated or historical context. Include review
+  duration and provider identity in sanitized traces.
+
 ## [0.2.2] - 2026-10-29
 
 ### Fixed
