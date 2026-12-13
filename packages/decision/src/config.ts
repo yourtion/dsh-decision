@@ -10,6 +10,7 @@ import type { OutboundPrivacy } from "./privacy/sanitizer.js";
 import { defaultAuditPath } from "./trace/trace.js";
 import {
   resolveGuardrailRisks,
+  GUARDRAIL_RISKS,
   type GuardrailRisk,
   type RiskDefinition,
   type RiskEntryInput,
@@ -18,8 +19,8 @@ import {
 /** Where decisions take effect. `shadow` observes and logs without enforcing. */
 export type DecisionMode = "shadow" | "enforce";
 export type EnforcementMode = DecisionMode;
-/** `native` delegates approval to DSH; `machine` may answer an existing DSH ask. */
-export type PermissionMode = "native" | "machine";
+/** `native` delegates approval to DSH; `machine` may answer an existing DSH ask. `auto` owns the session preset. */
+export type PermissionMode = "native" | "machine" | "auto";
 export type UncertainPolicy = "human" | "deny";
 
 export interface MachineConfig {
@@ -30,6 +31,10 @@ export interface MachineConfig {
 export type GuardrailFailure = "allow" | "ask" | "deny";
 
 export interface GuardrailConfig {
+  /** Restrict this additional guardrail to sessions using the host's Auto preset. */
+  readonly autoOnly?: boolean;
+  /** Include bounded tool schemas and recent successful calls as untrusted facts. */
+  readonly includeToolContext?: boolean;
   readonly enabled?: boolean;
   /** Exact tool names to screen; empty screens every tool (including PTC inner calls). */
   readonly tools?: string[];
@@ -145,13 +150,15 @@ const probability = z.number().min(0).max(1);
 export const Config: z<Config> = z.object({
   provider: z.string(),
   timeoutMs: z.number().min(1),
-  permission: z.union(["native", "machine"] as const),
+  permission: z.union(["native", "machine", "auto"] as const),
   enforcement: z.union(["shadow", "enforce"] as const),
   machine: z.object({ uncertain: z.union(["human", "deny"] as const) }),
   mode: z.union(["shadow", "enforce"] as const),
   privacy: z.object({ outbound: z.union(["redact", "raw"] as const) }),
   audit: z.object({ enabled: z.boolean(), path: z.string() }),
   guardrail: z.object({
+    autoOnly: z.boolean(),
+    includeToolContext: z.boolean(),
     enabled: z.boolean(),
     tools: z.array(z.string()),
     allowBelow: probability,
@@ -256,6 +263,8 @@ export const Config: z<Config> = z.object({
 
 /** Fully-defaulted guardrail spec. */
 export interface GuardrailSpec {
+  readonly autoOnly?: boolean;
+  readonly includeToolContext?: boolean;
   readonly enabled: boolean;
   readonly tools: ReadonlySet<string>;
   /** Effective dimensions (built-ins minus disabled, then customs) in order. */
@@ -339,11 +348,30 @@ export function resolveConfig(config: Config): ResolvedConfig {
   });
   const guardrail: GuardrailSpec = {
     enabled: guardrailRaw.enabled ?? true,
+    autoOnly: guardrailRaw.autoOnly ?? permission === "auto",
+    includeToolContext: guardrailRaw.includeToolContext ?? false,
     tools: new Set(guardrailRaw.tools ?? []),
     risks: resolvedRisks.risks,
     policyVersion: resolvedRisks.policyVersion,
-    onFailure: guardrailRaw.onFailure ?? "allow",
+    onFailure: guardrailRaw.onFailure ?? (permission === "auto" ? "deny" : "allow"),
   };
+
+  if (permission === "auto") {
+    if (
+      enforcement !== "enforce" ||
+      !guardrail.enabled ||
+      !guardrail.autoOnly ||
+      guardrail.tools.size ||
+      !["deny", "ask"].includes(guardrail.onFailure) ||
+      GUARDRAIL_RISKS.some((key) => !guardrail.risks.some((risk) => risk.key === key))
+    ) {
+      throw new Error(
+        "dsh-decision: auto requires enforcement: enforce, an enabled Auto-only guardrail with all built-in risks, no tool filter and onFailure: deny or ask.",
+      );
+    }
+    if (config.approval?.enabled)
+      throw new Error("dsh-decision: auto cannot use machine approval.");
+  }
 
   const routingRaw = config.routing ?? {};
   const routingWeights = {

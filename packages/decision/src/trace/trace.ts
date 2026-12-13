@@ -24,6 +24,11 @@ export interface DecisionTraceRecord {
   readonly host: string;
   readonly seam: TraceSeam;
   readonly mode: "shadow" | "enforce";
+  readonly provider?: string;
+  readonly permission?: "native" | "machine" | "auto";
+  /** Wall-clock duration of this specific judgment or host approval, in milliseconds. */
+  readonly durationMs?: number;
+  readonly driver?: string;
   /** Tool name for tool-scoped seams; omitted for routing. */
   readonly tool?: string;
   /** DSH session id, when the host correlates one. */

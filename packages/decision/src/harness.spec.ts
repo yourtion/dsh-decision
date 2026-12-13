@@ -16,9 +16,7 @@ import { GUARDRAIL_RISKS } from "./policy/risk.js";
 const agent = {} as Agent;
 const signal = new AbortController().signal;
 const message = (text: string): UserMessage =>
-  ({ content: [{ type: "text", text }] }) as UserMessage;
-const committedUserMessage = (text: string): UserMessage =>
-  ({ role: "user", content: [{ type: "text", text }] }) as UserMessage;
+  ({ role: "user", source: { kind: "user" }, content: [{ type: "text", text }] }) as UserMessage;
 
 async function layer(
   config: ConstructorParameters<typeof DecisionLayer>[1],
@@ -90,7 +88,7 @@ describe("DSH event seam integration", () => {
       id: "continued-context-agent",
       session: {
         header: { cwd: "/workspace" },
-        deriveMessages: () => [committedUserMessage("Refactor the settings loader safely")],
+        deriveMessages: () => [message("Refactor the settings loader safely")],
       },
     } as unknown as Agent;
     const ctx = await layer({ mode: "enforce", audit: { enabled: false } }, undefined, {

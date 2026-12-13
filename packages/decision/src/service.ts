@@ -84,6 +84,9 @@ export class DecisionRuntime {
     } finally {
       if (onAbort) gate.removeEventListener("abort", onAbort);
     }
+    if (this.#config.permission === "auto" && this.provider() !== provider) {
+      throw new ProviderValidationError("Auto provider changed during review.");
+    }
     validateJudgmentResult(request, result);
     if (result.provider !== provider.id) {
       throw new ProviderValidationError(`Provider identity mismatch: expected "${provider.id}".`);

@@ -8,10 +8,13 @@
 import { Context, Service } from "@deepseek-ai/cordis";
 import z from "@deepseek-ai/schemastery";
 import type { PreToolDecision, ToolExecution, ToolExecutionResult } from "@deepseek-ai/dsh-tools";
+import type { PermissionPresetService } from "@deepseek-ai/dsh-permission-presets";
+import type { WorkingDirectoryService } from "@deepseek-ai/dsh-working-directory";
 import type { LlmCallConfig } from "@deepseek-ai/dsh-llm";
 import type { ApprovalRequestEvent, ApprovalOutcome } from "@deepseek-ai/dsh-user-approval/types";
 import { Config, resolveConfig } from "./config.js";
-import type { DecisionMode, GuardrailFailure, ResolvedConfig } from "./config.js";
+import type { ResolvedConfig } from "./config.js";
+import { installAuto } from "./auto.js";
 import { DecisionRuntime } from "./service.js";
 import {
   prepareGuardrailRequest,
@@ -22,6 +25,7 @@ import { buildRoutingRequest, decideRouting } from "./seams/routing.js";
 import { buildJudgeRequest, decideJudge, judgeFeedback } from "./seams/judge.js";
 import { buildMachineApprovalRequest, decideMachineApproval } from "./seams/approval.js";
 import { approvalPolicyVersion, trustedForAutoAllow } from "./policy/approval.js";
+import { reviewMessages, ToolFacts } from "./context/review.js";
 import { StepContextStore, taskHint } from "./context/step-context.js";
 import { isDecisionEscalation, markDecisionEscalation } from "./context/provenance.js";
 import { redactText, redactValue } from "./privacy/sanitizer.js";
@@ -155,6 +159,7 @@ export default class DecisionLayer extends Service {
 
   readonly decision: DecisionRuntime;
   readonly #spec: ResolvedConfig;
+  readonly #facts = new ToolFacts();
   readonly #stepContexts = new StepContextStore();
   readonly #pendingActions = new WeakMap<
     NonNullable<ToolExecution["agent"]>,
@@ -162,6 +167,8 @@ export default class DecisionLayer extends Service {
   >();
   readonly #pendingAbortCleanup = new WeakMap<ToolExecution, () => void>();
   readonly #trace: TraceSink;
+  readonly #screened = new WeakMap<ToolExecution, string>();
+  readonly #humanReview = new WeakSet<ToolExecution>();
 
   constructor(ctx: Context, config: Config) {
     super(ctx, "decision");
@@ -176,7 +183,24 @@ export default class DecisionLayer extends Service {
       );
     }
     this.#installContext();
-    if (spec.guardrail.enabled) this.#installGuardrail();
+    if (spec.permission === "auto") {
+      installAuto(
+        ctx,
+        this.decision,
+        (exec, next, signal) => this.#reviewTool(exec, next, signal),
+        (exec, action, durationMs) =>
+          this.#audit("approval", {
+            tool: exec.name,
+            sessionId: exec.agent?.id,
+            action,
+            durationMs,
+          }),
+      );
+    } else if (spec.guardrail.enabled) {
+      ctx.on("tools/pre-execute", (exec, next) => this.#reviewTool(exec, next, exec.signal), {
+        prepend: true,
+      });
+    }
     if (spec.routing.enabled) this.#installRouting();
     if (spec.judge.enabled) this.#installJudge();
     if (spec.approval.enabled) this.#installApproval();
@@ -200,6 +224,7 @@ export default class DecisionLayer extends Service {
     });
     this.ctx.on("agent/disposed", ({ agent }) => {
       this.#stepContexts.clear(agent);
+      this.#facts.clear(agent);
       for (const exec of this.#pendingActions.get(agent)?.values() ?? [])
         this.#clearPendingAction(exec);
       this.#pendingActions.delete(agent);
@@ -225,12 +250,15 @@ export default class DecisionLayer extends Service {
       },
       { prepend: true },
     );
-    this.ctx.on("tools/result", (exec) => {
+    this.ctx.on("tools/result", (exec, result) => {
       const pending =
         exec.agent === undefined || exec.callId === undefined
           ? undefined
           : this.#pendingActions.get(exec.agent)?.get(exec.callId);
       this.#clearPendingAction(pending ?? exec);
+      const target = this.#screened.get(exec);
+      if (target !== undefined && !result.isError) this.#facts.record(exec, target);
+      this.#screened.delete(exec);
     });
   }
 
@@ -242,37 +270,22 @@ export default class DecisionLayer extends Service {
     }
   }
 
-  #toolContext(agent: ToolExecution["agent"]): ToolDecisionContext {
-    if (agent === undefined) return {};
-    const accepted = this.#stepContexts.current(agent);
-    const committed =
-      agent.session?.deriveMessages().filter((message) => message.role === "user") ?? [];
-    const candidates = [...committed, ...(accepted?.messages ?? [])];
-    const seen = new Set<string>();
-    const messages = candidates
-      .toReversed()
-      .filter((message) => {
-        const fingerprint = message.content
-          .flatMap((block) => (block.type === "text" ? [block.text] : []))
-          .join("\n");
-        if (seen.has(fingerprint)) return false;
-        seen.add(fingerprint);
-        return true;
-      })
-      .toReversed()
-      .slice(-6);
-    const text = messages
-      .flatMap((message) =>
-        message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])),
-      )
-      .join("\n\n");
-    // An incomplete request can hide constraints; treat it as unknown instead
-    // of silently classifying scope against a truncated prefix.
-    const userRequest = text.trim() !== "" && text.length <= 8_000 ? text : undefined;
-    const workspaceRoot = agent.session?.header.cwd;
+  #toolContext(agent: ToolExecution["agent"], exec?: ToolExecution): ToolDecisionContext {
+    const session = agent?.session;
+    const context =
+      agent && session
+        ? reviewMessages(session, this.#stepContexts.current(agent)?.messages ?? [])
+        : {};
+    const directory: WorkingDirectoryService | undefined = this.ctx.get("workingDirectory");
+    const workspaceRoot = exec?.host
+      ? exec.host.cwd
+      : session
+        ? (directory?.get(session) ?? session.header.cwd)
+        : undefined;
     return {
-      ...(userRequest === undefined ? {} : { userRequest }),
-      ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
+      ...context,
+      ...(workspaceRoot ? { workspaceRoot } : {}),
+      ...(exec?.host ? { environment: `host:${exec.host.id}` } : {}),
     };
   }
 
@@ -298,114 +311,126 @@ export default class DecisionLayer extends Service {
       host: "dsh",
       seam,
       mode: this.#spec.enforcement,
+      provider: this.#spec.provider,
+      permission: this.#spec.permission,
       ...fields,
     };
     this.#trace.record(record);
     void this.ctx.parallel("decision/trace", record);
   }
 
-  /** Enforce or observe: map a guardrail verdict onto a pre-execute decision. */
-  #applyGuardrail(
+  // Compatibility with a preset supplied by another plugin in native/machine modes.
+  #isAuto(agent: ToolExecution["agent"]): boolean {
+    const presets: PermissionPresetService | undefined = this.ctx.get("permissionPresets");
+    return !!agent?.session && presets?.current(agent.session) === "auto";
+  }
+
+  async #applyGuardrail(
+    exec: ToolExecution,
     action: "allow" | "deny" | "review",
     reason: string | undefined,
-    mode: DecisionMode,
     next: () => Promise<PreToolDecision>,
-  ): Promise<PreToolDecision> | PreToolDecision {
-    if (mode === "shadow" || action === "allow") return next();
+  ): Promise<PreToolDecision> {
+    if (exec.signal.aborted) return { kind: "cancel" };
     if (action === "deny") return { kind: "deny", reason: reason ?? "decision-layer: denied." };
+    // Preserve downstream denials, cancellations and localized asks. Even if a
+    // different ask wins, this call must not be answered by our machine seam.
+    if (action === "review") this.#humanReview.add(exec);
+    const downstream = await next();
+    if (exec.signal.aborted) return { kind: "cancel" };
+    if (action === "allow" || downstream.kind !== "allow") return downstream;
     return { kind: "ask", reason: markDecisionEscalation(reason) };
   }
 
-  #installGuardrail(): void {
+  async #reviewTool(
+    exec: ToolExecution,
+    next: () => Promise<PreToolDecision>,
+    signal: AbortSignal,
+  ): Promise<PreToolDecision> {
     const spec = this.#spec;
     const guardrail = spec.guardrail;
-    this.ctx.on(
-      "tools/pre-execute",
-      async (exec: ToolExecution, next): Promise<PreToolDecision> => {
-        if (guardrail.tools.size > 0 && !guardrail.tools.has(exec.name)) return next();
-        if (exec.signal.aborted) return next();
-        const prepared = prepareGuardrailRequest(
-          exec.name,
-          exec.arguments,
-          guardrail.risks,
-          this.#toolContext(exec.agent),
-          spec.privacy.outbound,
-        );
-        const evaluate = () =>
-          Object.keys(prepared.request.questions).length === 0
-            ? Promise.resolve({ provider: spec.provider, answers: {} })
-            : this.decision.evaluate(prepared.request, exec.signal);
-        const sessionId = exec.agent?.id;
-        const base = { tool: exec.name, ...(sessionId === undefined ? {} : { sessionId }) };
-        if (spec.mode === "shadow") {
-          void Promise.resolve()
-            .then(async () => {
-              const result = await evaluate();
-              const verdict = decideGuardrail(result, guardrail, prepared);
-              if (verdict.action !== "allow") {
-                this.ctx.logger.info(
-                  `decision shadow: ${exec.name} would ${verdict.action} (${verdict.driver} ${verdict.probability?.toFixed(2)}).`,
-                );
-              }
-              this.#audit("guardrail", {
-                ...base,
-                action: verdict.action,
-                policyVersion: verdict.policyVersion,
-                judgments: binaryJudgments(result),
-                ...(prepared.redactions === 0 ? {} : { redactions: prepared.redactions }),
-              });
-            })
-            .catch((error: unknown) => {
-              this.ctx.logger.warn(
-                `decision shadow: guardrail evaluation failed: ${String(error)}.`,
-              );
-              this.#audit("guardrail", {
-                ...base,
-                action: "error",
-                errorKind: traceErrorKind(error),
-              });
-            });
-          return next();
-        }
-        try {
-          const result = await evaluate();
-          const verdict = decideGuardrail(result, guardrail, prepared);
-          this.#audit("guardrail", {
-            ...base,
-            action: verdict.action,
-            policyVersion: verdict.policyVersion,
-            judgments: binaryJudgments(result),
-            ...(prepared.redactions === 0 ? {} : { redactions: prepared.redactions }),
-          });
-          return this.#applyGuardrail(verdict.action, verdict.reason, spec.mode, next);
-        } catch (error) {
-          this.#audit("guardrail", { ...base, action: "error", errorKind: traceErrorKind(error) });
-          return this.#guardrailFailure(error, guardrail.onFailure, exec.name, next);
-        }
-      },
-      { prepend: true },
-    );
-  }
-
-  /** Adapter failure stance: log once, then allow/ask/deny per config (shadow always allows). */
-  #guardrailFailure(
-    error: unknown,
-    onFailure: GuardrailFailure,
-    toolName: string,
-    next: () => Promise<PreToolDecision>,
-  ): Promise<PreToolDecision> | PreToolDecision {
-    this.ctx.logger.warn(
-      `decision: guardrail evaluation failed for ${toolName}: ${String(error)}.`,
-    );
-    if (this.#spec.mode === "shadow" || onFailure === "allow") return next();
-    if (onFailure === "deny")
-      return { kind: "deny", reason: `decision-layer: evaluation failed (${String(error)}).` };
-    return {
-      kind: "ask",
-      reason: markDecisionEscalation(
-        `decision-layer: evaluation failed; human review (${String(error)}).`,
-      ),
+    const start = performance.now();
+    if (guardrail.tools.size > 0 && !guardrail.tools.has(exec.name)) return next();
+    if (exec.signal.aborted) return next();
+    const sessionId = exec.agent?.id;
+    const base = { tool: exec.name, ...(sessionId === undefined ? {} : { sessionId }) };
+    const evaluate = async () => {
+      if (spec.permission !== "auto" && guardrail.autoOnly && !this.#isAuto(exec.agent)) return;
+      const context = this.#toolContext(exec.agent, exec);
+      let reviewContext = context.reviewContext;
+      if (guardrail.includeToolContext) {
+        const target = context.workspaceRoot
+          ? JSON.stringify([context.environment, context.workspaceRoot])
+          : undefined;
+        if (target !== undefined) this.#screened.set(exec, target);
+        reviewContext = { ...reviewContext, ...this.#facts.snapshot(exec, target) };
+      }
+      const prepared = prepareGuardrailRequest(
+        exec.name,
+        exec.arguments,
+        guardrail.risks,
+        { ...context, reviewContext },
+        spec.privacy.outbound,
+      );
+      // Capture the context now, then let the native pipeline start before
+      // doing provider work in shadow mode.
+      if (spec.mode === "shadow") await Promise.resolve();
+      const result =
+        Object.keys(prepared.request.questions).length === 0
+          ? { provider: spec.provider, answers: {} }
+          : await this.decision.evaluate(prepared.request, signal);
+      const verdict = decideGuardrail(result, guardrail, prepared);
+      this.#audit("guardrail", {
+        ...base,
+        action: verdict.action,
+        durationMs: Math.round(performance.now() - start),
+        ...(verdict.driver ? { driver: verdict.driver } : {}),
+        policyVersion: verdict.policyVersion,
+        judgments: binaryJudgments(result),
+        ...(prepared.redactions === 0 ? {} : { redactions: prepared.redactions }),
+      });
+      return verdict;
     };
+    const failed = (error: unknown) => {
+      const errorKind = traceErrorKind(error);
+      this.#audit("guardrail", {
+        ...base,
+        action: "error",
+        errorKind,
+        durationMs: Math.round(performance.now() - start),
+      });
+      this.ctx.logger.warn(
+        `decision: guardrail evaluation failed for ${exec.name} (${errorKind}).`,
+      );
+    };
+    if (spec.mode === "shadow") {
+      void evaluate()
+        .then((verdict) => {
+          if (verdict && verdict.action !== "allow") {
+            this.ctx.logger.info(
+              `decision shadow: ${exec.name} would ${verdict.action} (${verdict.driver}).`,
+            );
+          }
+        })
+        .catch(failed);
+      return next();
+    }
+    // Do not catch failures of downstream listeners or call next twice.
+    let verdict;
+    try {
+      verdict = await evaluate();
+    } catch (error) {
+      failed(error);
+      if (signal.aborted) return { kind: "cancel" };
+      return this.#applyGuardrail(
+        exec,
+        guardrail.onFailure === "ask" ? "review" : guardrail.onFailure,
+        "decision-layer: guardrail evaluation failed.",
+        next,
+      );
+    }
+    if (signal.aborted) return { kind: "cancel" };
+    return verdict ? this.#applyGuardrail(exec, verdict.action, verdict.reason, next) : next();
   }
 
   #installRouting(): void {
@@ -492,7 +517,7 @@ export default class DecisionLayer extends Service {
                 buildJudgeRequest(
                   exec.name,
                   safeResult.value,
-                  this.#toolContext(exec.agent),
+                  this.#toolContext(exec.agent, exec),
                   safeResult.count,
                   spec.privacy.outbound,
                 ),
@@ -522,7 +547,7 @@ export default class DecisionLayer extends Service {
             buildJudgeRequest(
               exec.name,
               safeResult.value,
-              this.#toolContext(exec.agent),
+              this.#toolContext(exec.agent, exec),
               safeResult.count,
               spec.privacy.outbound,
             ),
@@ -555,19 +580,19 @@ export default class DecisionLayer extends Service {
     this.ctx.on(
       "approval/request",
       async (req: ApprovalRequestEvent, next): Promise<ApprovalOutcome> => {
-        if (spec.permission !== "machine") return next();
-        if (isDecisionEscalation(req.reason)) {
+        if (spec.permission !== "machine" || this.#isAuto(req.agent)) return next();
+        const pending =
+          req.callId === undefined
+            ? undefined
+            : this.#pendingActions.get(req.agent)?.get(req.callId);
+        if (isDecisionEscalation(req.reason) || (pending && this.#humanReview.has(pending))) {
           return spec.enforcement === "enforce" && spec.machine.uncertain === "deny"
             ? "rejected"
             : next();
         }
         const safeReason = this.#redactString(req.reason ?? "");
-        const pending =
-          req.callId === undefined
-            ? undefined
-            : this.#pendingActions.get(req.agent)?.get(req.callId);
         const approvalContext = {
-          ...this.#toolContext(req.agent),
+          ...this.#toolContext(req.agent, pending?.name === req.toolName ? pending : undefined),
           toolName: req.toolName,
           ...(pending?.name === req.toolName ? { arguments: pending.arguments } : {}),
         };

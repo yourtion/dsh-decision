@@ -130,6 +130,12 @@ describe("action-scoped authorization", () => {
       authorization,
     });
     expect(approved.authorizedExternalSideEffect).toBe(true);
+    const restricted = prepareGuardrailRequest("send-email", args, spec.risks, {
+      ...context,
+      authorization,
+      reviewContext: { messages: [{ role: "constraint", text: "Do not send" }] },
+    });
+    expect(restricted.authorizedExternalSideEffect).toBe(false);
     expect(JSON.stringify(approved.request.state)).not.toContain("argumentsHash");
     expect(
       decideGuardrail(answer(approved, { externalSideEffect: 0.99 }), spec, approved).action,

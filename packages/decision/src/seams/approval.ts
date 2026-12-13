@@ -5,7 +5,7 @@ import type { JudgmentRequest, JudgmentResult } from "../judgment.js";
 import type { ApprovalOutcome } from "@deepseek-ai/dsh-user-approval";
 import type { ApprovalSpec, UncertainPolicy } from "../config.js";
 import { redactValue, type OutboundPrivacy } from "../privacy/sanitizer.js";
-import { guardrailActionHash, type ToolDecisionContext } from "./guardrail.js";
+import { guardrailActionHash, reviewState, type ToolDecisionContext } from "./guardrail.js";
 import {
   APPROVAL_QUESTIONS,
   evaluateMachineApproval,
@@ -62,6 +62,7 @@ export function buildMachineApprovalRequest(
     throw new Error("dsh-decision: approval context toolName does not match the pending action.");
   }
   const rawState: Record<string, DecisionState> = {
+    ...reviewState(context),
     tool: toolName,
     ...(reason === undefined ? {} : { reason }),
     ...(context?.arguments === undefined ? {} : { arguments: context.arguments as DecisionState }),
