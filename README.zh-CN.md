@@ -61,6 +61,8 @@ pi -e ./packages/pi-decision --no-session --tools read \
 
 ## 从仓库接入 dsh
 
+打开 dsh Web **插件 → 已安装插件 → @techs/dsh-decision**，即可选择 Provider、设置审查策略和查看批准率、平均与 P95 耗时。0.3.0 支持[独立 Auto](docs/integration.md#独立-auto-与插件页)，已在 dsh `0.3.0-rc.1` 和 Cordis `4.2.0` 上验证。请保持官方 Auto Review 关闭。Auto 使用 Full Access。先用 Shadow 验证判断效果，再在插件页选 Auto 并保存，最后在目标会话执行 `/permission auto`。
+
 日常使用请优先装上面的发布包；本节从源码运行示例 profile。需要已安装 dsh。仓库的 [profile](profile/cordis.patch.yml) 默认也使用 Vercel AI Gateway，**只读取 `AI_GATEWAY_API_KEY`**。如果现有 key 导出为 `JEV_API_KEY`，先在启动 dsh 的 shell 中运行 `export AI_GATEWAY_API_KEY="$JEV_API_KEY"`，或把 profile 的 `apiKeyEnv` 改为 `JEV_API_KEY`。
 
 ```sh

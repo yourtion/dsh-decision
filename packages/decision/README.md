@@ -1,5 +1,7 @@
 # @techs/dsh-decision
 
+In dsh Web, open **Plugins → Installed plugins → @techs/dsh-decision** to select a provider, configure reviews and see approval rates and latency. Version 0.3.0 supports [standalone Auto](https://github.com/yourtion/dsh-decision/blob/main/docs/integration.md#独立-auto-与插件页) on dsh `0.3.0-rc.1` with Cordis `4.2.0`. Keep the official Auto Review plugin disabled. Auto uses Full Access. Evaluate in Shadow first, then select Auto, save and run `/permission auto` in the intended session.
+
 English | [简体中文](https://github.com/yourtion/dsh-decision/blob/main/packages/decision/README.zh-CN.md)
 
 The decision layer for DeepSeek Harness (dsh): host-neutral typed judgments (binary, categorical, and ordinal), a versioned deterministic policy, and four dsh integration points: tool guardrail (`tools/pre-execute`), model routing (`agent/request`), result judging (`tools/post-execute`), and machine approval (`approval/request`).

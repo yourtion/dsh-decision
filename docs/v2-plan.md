@@ -1,5 +1,7 @@
 # dsh-decision v2 实施基线
 
+> 本文记录 v2 初始规划。0.3.0 起，Decision 可通过 dsh 的 registerAuto 独立提供 Auto，现行权限和插件页说明见[接入文档](integration.md#独立-auto-与插件页)。
+
 ## 结论
 
 采用 `State → Judgments → deterministic Policy → Action` 作为 v2 目标。当前四个 seam 已通过统一 JudgmentRuntime 调用 provider；Guardrail 与 Machine Approval 已使用版本化纯 Policy，Routing 改为读取当前 step 最终接纳的消息。Judge 与 Routing 的判断维度和策略仍沿用 v1，后续继续扩展。

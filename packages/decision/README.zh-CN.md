@@ -1,5 +1,7 @@
 # @techs/dsh-decision
 
+打开 dsh Web **插件 → 已安装插件 → @techs/dsh-decision**，即可选择 Provider、设置审查策略和查看批准率、平均与 P95 耗时。0.3.0 支持[独立 Auto](https://github.com/yourtion/dsh-decision/blob/main/docs/integration.md#独立-auto-与插件页)，已在 dsh `0.3.0-rc.1` 和 Cordis `4.2.0` 上验证。请保持官方 Auto Review 关闭。Auto 使用 Full Access。先用 Shadow 验证判断效果，再在插件页选 Auto 并保存，最后在目标会话执行 `/permission auto`。
+
 [English](README.md) | 简体中文
 
 dsh 的决策层内核：宿主无关的 typed judgment（Binary / Categorical / Ordinal）、版本化的确定性 Policy，以及 dsh waterfall 的四个切面——工具 guardrail（`tools/pre-execute`）、模型路由（`agent/request`）、结果 judge（`tools/post-execute`）、机器审批（`approval/request`）。

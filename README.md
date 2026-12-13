@@ -61,6 +61,8 @@ The example uses `zai-coding-cn/glm-5.3-flash`, the main model available during 
 
 ## Try dsh from this repository
 
+In dsh Web, open **Plugins → Installed plugins → @techs/dsh-decision** to select a provider, configure reviews and see approval rates and latency. Version 0.3.0 supports [standalone Auto](docs/integration.md#独立-auto-与插件页) on dsh `0.3.0-rc.1` with Cordis `4.2.0`. Keep the official Auto Review plugin disabled. Auto uses Full Access. Evaluate in Shadow first, then select Auto, save and run `/permission auto` in the intended session.
+
 For normal use, prefer the published packages above; this section runs the example profile from a checkout. Requires an installed dsh. The example [profile](profile/cordis.patch.yml) uses Vercel AI Gateway and reads **only `AI_GATEWAY_API_KEY`**. If your Gateway key is stored in `JEV_API_KEY`, export `AI_GATEWAY_API_KEY="$JEV_API_KEY"` in the shell starting dsh, or change the profile's `apiKeyEnv` setting.
 
 ```sh

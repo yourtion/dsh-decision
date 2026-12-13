@@ -164,6 +164,50 @@ dsh web   # 已有 Web 进程则在安装后重启
 
 两个包从 0.2.0 起各自声明 `dsh.bundle`；dsh 安装时会将决策层和 Jev adapter 的 patch 加入 profile，无需复制示例 patch。包内 patch 默认使用 Gateway、`AI_GATEWAY_API_KEY`、`shadow` 和原生权限模式。key 必须对启动 dsh 的进程可见；本机可放在权限为 600 的 `~/.dsh/.env`。要启用机器审批、路由等配置，再参考[示例 patch](../profile/cordis.patch.yml) 在 `~/.dsh/profiles/web/cordis.patch.yml` 中覆盖相应插件行。
 
+### 独立 Auto 与插件页
+
+从 0.3.0 起，Decision 可以独立注册 dsh 的 Auto 预设。验证环境为 dsh `0.3.0-rc.1`、Cordis `4.2.0` 和 Schemastery `3.20.0`。只需核心包和一个判断适配器。dsh 只允许一个 Auto 集成。已有官方 Auto Review 时，先把 Auto 会话切回受限预设，再关闭官方插件，避免卸载时会话留在 Full Access。
+
+1. 在 dsh Web 打开 **插件 → 已安装插件 → @techs/dsh-decision**。配置和统计直接显示在插件描述下方。宿主所有者可在这里选择已加载的 Provider、设置核心超时、权限模式、执行策略、失败处理和附加工具上下文。只有点击**保存配置**才会通过宿主 Config Editor 写入当前 Profile。只读 Profile 只能查看。
+2. 先用默认的 Native + Shadow 观察放行、复核和拒绝结果。确认适配器、密钥和阈值适合自己的工作负载。插件页只列出支持二元判断的已注册适配器。能选中 Provider 不代表外部 API 已通过验证。
+3. **Auto 使用 Full Access 沙箱。** 选择「Auto · 独立审查」会锁定 Enforce，失败默认阻止执行。保存后在要启用的会话中选择 `/permission auto`。配置重载或热卸载会将仍在 Auto 的会话切回受限预设，需要重新选择。普通关闭宿主会保留会话的预设，恢复时再次检查准入。使用相同插件配置的 headless 进程可以指定 `dsh headless --permission-mode auto --approval-policy never`，需要人工复核的调用会被拒绝。
+
+**Provider 配置**保存在当前 Profile 的 `cordis.patch.yml`，Web 默认为 `~/.dsh/profiles/web/cordis.patch.yml`，自定义目录为 `$DSH_HOME/profiles/<profile>/cordis.patch.yml`。核心的 `decision.config.provider` 选择适配器，适配器自己的 `config` 指定模型、地址和密钥环境变量名。密钥值留在宿主环境里，插件页不会读取或展示密钥。下面是已安装两个包时覆盖 Jev 的示例。手写 patch 会替换对应行的整段 `config`，请合并已有配置。
+
+```yaml
+- id: decision
+  config:
+    provider: jev
+    permission: auto
+    enforcement: enforce
+    timeoutMs: 8000
+    guardrail:
+      onFailure: deny
+      includeToolContext: false
+- id: decision-jev
+  config:
+    apiKeyEnv: AI_GATEWAY_API_KEY
+    baseUrl: https://ai-gateway.vercel.sh/typesafe
+    model: typesafe-ai/jev
+```
+
+| Provider     | 适配器行 ID           | 默认密钥环境变量     | 默认模型                     |
+| ------------ | --------------------- | -------------------- | ---------------------------- |
+| `jev`        | `decision-jev`        | `AI_GATEWAY_API_KEY` | `typesafe-ai/jev`            |
+| `openai`     | `decision-openai`     | `OPENAI_API_KEY`     | `gpt-6-luna`                 |
+| `openrouter` | `decision-openrouter` | `OPENROUTER_API_KEY` | `baseten/elephant-1`（付费） |
+
+**统计**每 10 秒刷新。插件在内存中分别保留本次加载后最近 1,000 次工具审查和 1,000 次 Auto 宿主审批，重载后清空。策略放行率是放行数除以全部工具审查数（含错误），Shadow 显示预计放行率。平均和 P95 耗时只计审查本身。宿主审批通过率只统计批准与拒绝，取消和无应答单列，平均等待计入全部已结束的审批。页面只显示聚合结果。
+
+**执行边界**
+
+- [`registerAuto(admit)`](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/interaction/permission-presets/src/index.ts#L399-L409) 在选择和恢复时检查准入。Decision 通过 `tools/pre-execute` 审查 Auto 会话的工具和 PTC 内部调用，`tools.guard` 在执行前检查本次调用是否通过审查或已获得一次性批准。拒绝和取消优先于放行。
+- 独立 Auto 要求完整启用内置风险判断，不允许工具过滤、机器审批或失败放行。失败时可以改为 `onFailure: ask`。非 Auto 会话仍按宿主预设执行。Native 和 Machine 默认保留原有全会话 guardrail 行为，可用 `guardrail.autoOnly: true` 限制到外部 Auto 会话。路由和结果审查仍独立配置。
+- 当前目录优先读取工作目录服务。远程执行使用目标主机的目录，缺失时标为未知。以消息 ID 合并可见历史与已接纳的输入。只有可确认的用户指令进入 `userRequest`。项目约束、压缩摘要、来自直接父级的委派和其他 Agent 消息分别标记来源，不能充当用户授权。子 Agent 和继承历史的会话中，缺少浏览器 `rpcId` 的用户来源文本保守地作为事实处理，可能增加人工复核。文本合计超出 8,000 字符时按范围未知处理。
+- `includeToolContext` 默认关闭。开启后会向 guardrail 的判断服务发送匹配的工具描述和参数 Schema（最多 4,000 字符），以及同一 Agent、主机和目录下最近最多 4 次已审且成功的工具调用名称与参数（每条最多 1,000 字符）。过长条目跳过，历史仅保存在内存中。PTC 内部调用使用绑定的 Schema。历史仅供判断事实，不含工具结果或模型推理。默认脱敏无法识别所有私有数据，启用前请检查出站范围。
+
+[独立 Auto 测试](../packages/decision/src/auto.spec.ts)使用真实的预设和审批服务，模拟会话和判断服务。[兼容测试](../packages/decision/src/auto-review.spec.ts)单独覆盖官方插件的两种加载顺序。新增的[六个评测样例](../packages/decision-jev/eval/fixtures-auto-review.json)独立于原校准集。在仓库构建后，可用已配置的 Jev 凭证运行 `pnpm run eval --fixtures eval/fixtures-auto-review.json --split holdout`。样例的期望动作是测试目标，未据此调整阈值。
+
 ### 示例 profile（从仓库源码运行）
 
 示例 [profile](../profile/cordis.patch.yml) 使用 Gateway。它只读取 `AI_GATEWAY_API_KEY`；如果现有 Gateway key 存在于 `JEV_API_KEY`，在启动 dsh 的 shell 中先运行 `export AI_GATEWAY_API_KEY="$JEV_API_KEY"`，或者把 profile 中的 `apiKeyEnv` 改为 `JEV_API_KEY`。
@@ -185,7 +229,7 @@ dsh --profile decision '列出本目录文件并统计行数'
 | 工具结果 judge | `tools/post-execute` | 关       | 关                         |
 | 机器审批       | `approval/request`   | 关       | `permission: machine` 启用 |
 
-`permission`（`native | machine`）与 `enforcement`（`shadow | enforce`）分别控制审批接管和策略是否生效。dsh 的 Auto 与 Full Access 仍由原生权限预设管理。Guardrail 和 Judge 若在 enforce 下启用，仍可能限制原生 Full Access。`review` 在 dsh 中移交原生人工审批；Jev provider 当前没有与审批策略对应的校准资格，所以不会自动批准。
+`permission`（`native | machine | auto`）与 `enforcement`（`shadow | enforce`）分别控制审批接管和策略是否生效。独立 Auto 的注册由 Decision 管理，沙箱由宿主预设管理。Guardrail 和 Judge 若在 enforce 下启用，仍可能限制原生 Full Access。`review` 在 dsh 中移交原生人工审批；Jev provider 当前没有与审批策略对应的校准资格，所以不会自动批准。
 
 常用配置改在 [profile](../profile/cordis.patch.yml) 的 `decision.config` 中，例如：
 
@@ -251,7 +295,7 @@ dsh plugin --profile web add "file:$(pwd)/packages/decision" "file:$(pwd)/packag
 
 每次判定都会写一条 sanitized 审计记录（JSONL，默认在 `$XDG_STATE_HOME/dsh-decision/` 下，dsh 为 `dsh-audit.jsonl`、pi 为 `pi-audit.jsonl`；dsh 记录含 `sessionId` 可与会话关联），字段只有：时间、宿主、切面、模式、工具名、判定、policyVersion、各维概率、脱敏计数、粗粒度错误类别——**不含工具参数、结果或提示原文**。dsh 侧同时通过 Cordis 事件 `decision/trace` 广播同一记录，供未来观测面板订阅。
 
-把判定写进 dsh 的 session 事件日志是 v2 计划的方向，但当前**有意未做**：上游契约要求仓库外事件类型必须带 `ignorable` 标记才能被恢复路径安全跳过，而 `Session.append`（0.1.7-rc.2 与上游 master 均是）没有设置该标记的入口；未带标记的自定义事件可能导致 session 恢复被拒绝。等上游提供受支持的写入通道后再迁移，审计文件里的 `sessionId` 保持会话关联。
+把判定写进 dsh 的 session 事件日志是 v2 计划的方向，但当前**有意未做**：上游契约要求仓库外事件类型必须带 `ignorable` 标记才能被恢复路径安全跳过，而 `Session.append`（0.3.0-rc.1）没有设置该标记的入口；未带标记的自定义事件可能导致 session 恢复被拒绝。等上游提供受支持的写入通道后再迁移，审计文件里的 `sessionId` 保持会话关联。
 
 ## 阈值评估
 
