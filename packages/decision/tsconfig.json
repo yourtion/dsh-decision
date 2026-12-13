@@ -5,6 +5,7 @@
     "moduleResolution": "nodenext",
     "lib": ["es2023"],
     "strict": true,
+    "jsx": "react-jsx",
     "noImplicitAny": true,
     "exactOptionalPropertyTypes": false,
     "outDir": "lib",
@@ -14,6 +15,6 @@
     "skipLibCheck": true,
     "noEmit": false
   },
-  "include": ["src/**/*.ts"],
+  "include": ["src/**/*.ts", "src/**/*.tsx"],
   "exclude": ["src/**/*.spec.ts"]
 }

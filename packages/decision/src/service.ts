@@ -51,6 +51,15 @@ export class DecisionRuntime {
     return () => this.#providers.delete(provider.id);
   }
 
+  /** Only public identities, never provider objects or credentials. */
+  availableProviders() {
+    return [...this.#providers.values()].map((provider) => ({
+      id: provider.id,
+      model: provider.model,
+      binary: provider.capabilities().binary,
+    }));
+  }
+
   provider(): JudgmentProvider {
     const provider = this.#providers.get(this.#config.provider);
     if (!provider)

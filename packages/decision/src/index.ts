@@ -14,6 +14,7 @@ import type { LlmCallConfig } from "@deepseek-ai/dsh-llm";
 import type { ApprovalRequestEvent, ApprovalOutcome } from "@deepseek-ai/dsh-user-approval/types";
 import { Config, resolveConfig } from "./config.js";
 import type { ResolvedConfig } from "./config.js";
+import { installPanel, ReviewStats } from "./panel.js";
 import { installAuto } from "./auto.js";
 import { DecisionRuntime } from "./service.js";
 import {
@@ -167,6 +168,7 @@ export default class DecisionLayer extends Service {
   >();
   readonly #pendingAbortCleanup = new WeakMap<ToolExecution, () => void>();
   readonly #trace: TraceSink;
+  readonly #stats = new ReviewStats();
   readonly #screened = new WeakMap<ToolExecution, string>();
   readonly #humanReview = new WeakSet<ToolExecution>();
 
@@ -182,9 +184,10 @@ export default class DecisionLayer extends Service {
         "decision: enforce is experimental — current prompts and context have not been calibrated; evaluate them on your workload before trusting verdicts.",
       );
     }
+    let ownsAuto: (() => boolean) | undefined;
     this.#installContext();
     if (spec.permission === "auto") {
-      installAuto(
+      ownsAuto = installAuto(
         ctx,
         this.decision,
         (exec, next, signal) => this.#reviewTool(exec, next, signal),
@@ -201,6 +204,7 @@ export default class DecisionLayer extends Service {
         prepend: true,
       });
     }
+    installPanel(ctx, this.decision, spec, this.#stats, ownsAuto);
     if (spec.routing.enabled) this.#installRouting();
     if (spec.judge.enabled) this.#installJudge();
     if (spec.approval.enabled) this.#installApproval();
@@ -315,6 +319,7 @@ export default class DecisionLayer extends Service {
       permission: this.#spec.permission,
       ...fields,
     };
+    this.#stats.add(record);
     this.#trace.record(record);
     void this.ctx.parallel("decision/trace", record);
   }
