@@ -10,30 +10,30 @@ importers:
     dependencies:
       '@techs/dsh-decision':
         specifier: file:../packages/decision
-        version: file:../packages/decision(@deepseek-ai/cordis@4.0.4)
+        version: file:../packages/decision(@deepseek-ai/cordis@4.2.0)
       '@techs/dsh-decision-jev':
         specifier: file:../packages/decision-jev
-        version: file:../packages/decision-jev(@deepseek-ai/cordis@4.0.4)(@techs/dsh-decision@file:../packages/decision(@deepseek-ai/cordis@4.0.4))
+        version: file:../packages/decision-jev(@deepseek-ai/cordis@4.2.0)(@techs/dsh-decision@file:../packages/decision(@deepseek-ai/cordis@4.2.0))
 
 packages:
 
-  '@deepseek-ai/cordis@4.0.4':
-    resolution: {integrity: sha512-obgyxqWAmFn3Re8kvsuUnyW+ihrz6eJCnJO4fh1cQzDtmPYz/zzVeUkH9R94I0OwSVOocK67Kgakm04j/oQXzg==}
+  '@deepseek-ai/cordis@4.2.0':
+    resolution: {integrity: sha512-NOniEv7DkGADqTlj/EOFE/UwEWE+JGDGhp1km3jNjFBnQ6lDvHIFPp5v07FfMWxjAc5gMi2s5qShVUr4HB4Pig==}
     hasBin: true
     peerDependencies:
-      '@deepseek-ai/cordis-plugin-include': ~1.0.9
-      '@deepseek-ai/cordis-plugin-loader': ~1.0.5
+      '@deepseek-ai/cordis-plugin-include': ~1.2.0
+      '@deepseek-ai/cordis-plugin-loader': ~1.2.0
     peerDependenciesMeta:
       '@deepseek-ai/cordis-plugin-include':
         optional: true
       '@deepseek-ai/cordis-plugin-loader':
         optional: true
 
-  '@deepseek-ai/cosmokit@1.8.5':
-    resolution: {integrity: sha512-LXsrlem9z8dq4sLflj2yuCuYX7KqhdzF5hZly3eZyuTo8d6oDSOXuEgC5DbQWKW+lksm6zmOutQLsP/ma6wR6A==}
+  '@deepseek-ai/cosmokit@1.10.0':
+    resolution: {integrity: sha512-VsMEVAWWunVrksLYkVQAsfi/HXRswXaxzW3uP2ChLbTE6KWWXC9TbLYab3mYH2Mjrt10eIpN/+8HjhK22FQ8EQ==}
 
-  '@deepseek-ai/schemastery@3.18.4':
-    resolution: {integrity: sha512-SSXO6tYuyrIqKVbmOnIq0s+riUywYzouFMcnBluHF9n4KMo2G8HvEzhCYj6pj2617/glOjbJuVInJ9hfONsjkg==}
+  '@deepseek-ai/schemastery@3.20.0':
+    resolution: {integrity: sha512-5jjK2uORfj3SK+mcoK+4gBCIDxuoL1mI3BQ5IDoAgRBQE98Znuxg6CBsyJAebuQY5iVbRfACFzggUg7qVW9B+Q==}
 
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
@@ -42,38 +42,38 @@ packages:
     resolution: {directory: ../packages/decision-jev, type: directory}
     engines: {node: '>=22.19'}
     peerDependencies:
-      '@deepseek-ai/cordis': ^4.0.4
+      '@deepseek-ai/cordis': ^4.2.0
       '@techs/dsh-decision': workspace:~
 
   '@techs/dsh-decision@file:../packages/decision':
     resolution: {directory: ../packages/decision, type: directory}
     engines: {node: '>=22.19'}
     peerDependencies:
-      '@deepseek-ai/cordis': ^4.0.4
+      '@deepseek-ai/cordis': ^4.2.0
 
 snapshots:
 
-  '@deepseek-ai/cordis@4.0.4':
+  '@deepseek-ai/cordis@4.2.0':
     dependencies:
-      '@deepseek-ai/cosmokit': 1.8.5
+      '@deepseek-ai/cosmokit': 1.10.0
       '@standard-schema/spec': 1.1.0
 
-  '@deepseek-ai/cosmokit@1.8.5': {}
+  '@deepseek-ai/cosmokit@1.10.0': {}
 
-  '@deepseek-ai/schemastery@3.18.4':
+  '@deepseek-ai/schemastery@3.20.0':
     dependencies:
-      '@deepseek-ai/cosmokit': 1.8.5
+      '@deepseek-ai/cosmokit': 1.10.0
       '@standard-schema/spec': 1.1.0
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@techs/dsh-decision-jev@file:../packages/decision-jev(@deepseek-ai/cordis@4.0.4)(@techs/dsh-decision@file:../packages/decision(@deepseek-ai/cordis@4.0.4))':
+  '@techs/dsh-decision-jev@file:../packages/decision-jev(@deepseek-ai/cordis@4.2.0)(@techs/dsh-decision@file:../packages/decision(@deepseek-ai/cordis@4.2.0))':
     dependencies:
-      '@deepseek-ai/cordis': 4.0.4
-      '@deepseek-ai/schemastery': 3.18.4
-      '@techs/dsh-decision': file:../packages/decision(@deepseek-ai/cordis@4.0.4)
+      '@deepseek-ai/cordis': 4.2.0
+      '@deepseek-ai/schemastery': 3.20.0
+      '@techs/dsh-decision': file:../packages/decision(@deepseek-ai/cordis@4.2.0)
 
-  '@techs/dsh-decision@file:../packages/decision(@deepseek-ai/cordis@4.0.4)':
+  '@techs/dsh-decision@file:../packages/decision(@deepseek-ai/cordis@4.2.0)':
     dependencies:
-      '@deepseek-ai/cordis': 4.0.4
-      '@deepseek-ai/schemastery': 3.18.4
+      '@deepseek-ai/cordis': 4.2.0
+      '@deepseek-ai/schemastery': 3.20.0

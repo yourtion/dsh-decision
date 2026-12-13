@@ -1,1 +1,5 @@
 packages: []
+minimumReleaseAgeExclude:
+  - "@deepseek-ai/cordis@4.2.0"
+  - "@deepseek-ai/cosmokit@1.10.0"
+  - "@deepseek-ai/schemastery@3.20.0"
