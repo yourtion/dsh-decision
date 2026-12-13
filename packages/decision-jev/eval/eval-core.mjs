@@ -63,6 +63,7 @@ export function normalizeFixture(fixture, risks) {
       toolName: fixture.tool,
       argumentsHash: guardrailActionHash(fixture.tool, fixture.arguments, {
         userRequest: context.userRequest,
+        reviewContext: context.reviewContext,
         workspaceRoot: context.workspaceRoot,
         environment: context.environment,
       }),
