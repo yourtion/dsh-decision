@@ -2,15 +2,9 @@ import { describe, expect, it } from "vitest";
 import { decideGuardrail } from "./guardrail.ts";
 import { buildRoutingRequest, decideRouting } from "./routing.ts";
 import { buildJudgeRequest, decideJudge } from "./judge.ts";
-import {
-  buildMachineApprovalRequest,
-  decideMachineApproval,
-  decideApproval,
-  DELEGATE,
-} from "./approval.ts";
+import { buildMachineApprovalRequest, decideMachineApproval } from "./approval.ts";
 import { guardrailActionHash } from "./guardrail.ts";
 import { resolveConfig } from "../config.ts";
-import type { DecisionAnswer } from "../types.ts";
 import type { JudgmentResult } from "../judgment.ts";
 import { GUARDRAIL_RISKS } from "../policy/risk.ts";
 import {
@@ -19,7 +13,6 @@ import {
   approvalPolicyVersion,
 } from "../policy/approval.ts";
 
-const noul = (probability: number): DecisionAnswer => ({ kind: "noul", probability });
 const categorical = (picked: string, confidence: number): JudgmentResult => ({
   provider: "test",
   answers: {
@@ -259,18 +252,6 @@ describe("judge decisions", () => {
       "raw",
     );
     expect(JSON.stringify(raw.state)).toContain(token);
-  });
-});
-
-describe("approval decisions", () => {
-  it("legacy answers always delegate without exact host authorization", () => {
-    expect(decideApproval({ allow: noul(0.9) }, spec.approval, true)).toBe(DELEGATE);
-    expect(decideApproval({ allow: noul(0.9) }, spec.approval, false)).toBe(DELEGATE);
-  });
-
-  it("delegates low and middle legacy scores without context", () => {
-    expect(decideApproval({ allow: noul(0.2) }, spec.approval, true)).toBe(DELEGATE);
-    expect(decideApproval({ allow: noul(0.6) }, spec.approval, true)).toBe(DELEGATE);
   });
 });
 

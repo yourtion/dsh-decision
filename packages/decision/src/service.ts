@@ -1,70 +1,151 @@
 /**
- * Adapter registry and resolution: the provider seam other plugins extend.
+ * Provider and protocol registry: manages built-in protocol instances and
+ * externally contributed providers/protocols.
  * @module dsh-decision/service
  */
 
-import type { DecisionAdapter } from "./types.js";
 import type { ResolvedConfig } from "./config.js";
 import type { JudgmentProvider, JudgmentRequest, JudgmentResult } from "./judgment.js";
-import { ProviderValidationError } from "./types.js";
-import { legacyAdapterProvider } from "./legacy-provider.js";
 import { validateJudgmentRequest, validateJudgmentResult } from "./judgment-validation.js";
+import {
+  createDefaultProtocolRegistry,
+  type JudgmentProtocol,
+  type ResolvedProviderProfile,
+} from "./protocols/index.js";
+import { ProviderValidationError } from "./types.js";
+
+export interface ProviderSummary {
+  readonly id: string;
+  readonly model?: string;
+  readonly source: "builtin" | "plugin";
+  readonly protocol?: string;
+  readonly preset?: string;
+  readonly binary: boolean;
+  readonly categorical: boolean;
+  readonly ordinal: boolean;
+}
+
+export interface ProtocolSummary {
+  readonly id: string;
+  readonly label: string;
+  readonly probabilitySource: "native" | "estimated";
+  readonly authMode: "bearer" | "optional";
+  readonly defaultTimeoutMs: number;
+}
+
+interface ProviderEntry {
+  readonly provider: JudgmentProvider;
+  readonly source: "builtin" | "plugin";
+  readonly profile?: ResolvedProviderProfile;
+}
+
+interface PendingProfile {
+  readonly profile: ResolvedProviderProfile;
+  readonly makeFetch: (protocol: JudgmentProtocol) => typeof fetch;
+}
 
 /**
- * Holds registered providers and v1 adapters. `DecisionLayer` exposes its
+ * Holds registered protocols and providers. `DecisionLayer` exposes its
  * registration methods through `ctx.decision`.
  */
 export class DecisionRuntime {
-  readonly #adapters = new Map<string, DecisionAdapter>();
-  readonly #providers = new Map<string, JudgmentProvider>();
+  readonly #protocols = createDefaultProtocolRegistry();
+  readonly #providers = new Map<string, ProviderEntry>();
+  readonly #pendingProfiles = new Map<string, PendingProfile>();
   readonly #config: ResolvedConfig;
 
   constructor(config: ResolvedConfig) {
     this.#config = config;
   }
 
-  /**
-   * Register one adapter under its id.
-   * @param adapter - the adapter to register.
-   * @returns a disposer removing the registration.
-   * @throws on a duplicate id.
-   */
-  registerAdapter(adapter: DecisionAdapter): () => void {
-    if (this.#adapters.has(adapter.id)) {
-      throw new Error(`dsh-decision: duplicate adapter id "${adapter.id}".`);
+  registerProtocol(protocol: JudgmentProtocol): () => void {
+    const unregister = this.#protocols.register(protocol);
+    for (const [id, pending] of this.#pendingProfiles) {
+      if (pending.profile.protocol !== protocol.id) continue;
+      if (this.#providers.has(id)) continue;
+      const provider = this.#protocols.createProvider(pending.profile, pending.makeFetch(protocol));
+      this.#providers.set(id, { provider, source: "builtin", profile: pending.profile });
     }
-    this.#adapters.set(adapter.id, adapter);
-    // Old adapters remain usable while seams migrate to the neutral API.
-    const bridge = this.#providers.has(adapter.id) ? undefined : legacyAdapterProvider(adapter);
-    if (bridge) this.#providers.set(adapter.id, bridge);
     return () => {
-      this.#adapters.delete(adapter.id);
-      if (bridge && this.#providers.get(adapter.id) === bridge) this.#providers.delete(adapter.id);
+      for (const [id, entry] of this.#providers) {
+        if (entry.source === "builtin" && entry.profile?.protocol === protocol.id) {
+          this.#providers.delete(id);
+        }
+      }
+      unregister();
     };
+  }
+
+  availableProtocols(): readonly ProtocolSummary[] {
+    return this.#protocols.list().map((protocol) => ({
+      id: protocol.id,
+      label: protocol.label,
+      probabilitySource: protocol.probabilitySource,
+      authMode: protocol.authMode,
+      defaultTimeoutMs: protocol.defaultTimeoutMs,
+    }));
   }
 
   registerProvider(provider: JudgmentProvider): () => void {
     if (this.#providers.has(provider.id)) {
       throw new Error(`dsh-decision: duplicate provider id "${provider.id}".`);
     }
-    this.#providers.set(provider.id, provider);
-    return () => this.#providers.delete(provider.id);
+    this.#providers.set(provider.id, { provider, source: "plugin" });
+    return () => {
+      if (this.#providers.get(provider.id)?.provider === provider) {
+        this.#providers.delete(provider.id);
+      }
+    };
+  }
+
+  bindConfiguredProfile(
+    profile: ResolvedProviderProfile,
+    makeFetch: (protocol: JudgmentProtocol) => typeof fetch,
+  ): () => void {
+    if (this.#providers.has(profile.id) || this.#pendingProfiles.has(profile.id)) {
+      throw new Error(`dsh-decision: duplicate provider id "${profile.id}".`);
+    }
+    const pending: PendingProfile = { profile, makeFetch };
+    this.#pendingProfiles.set(profile.id, pending);
+    const protocol = this.#protocols.get(profile.protocol);
+    if (protocol) {
+      const provider = this.#protocols.createProvider(profile, makeFetch(protocol));
+      this.#providers.set(profile.id, { provider, source: "builtin", profile });
+    }
+    return () => {
+      if (this.#pendingProfiles.get(profile.id) === pending) {
+        this.#pendingProfiles.delete(profile.id);
+      }
+      const entry = this.#providers.get(profile.id);
+      if (entry?.source === "builtin" && entry.profile === profile) {
+        this.#providers.delete(profile.id);
+      }
+    };
   }
 
   /** Only public identities, never provider objects or credentials. */
-  availableProviders() {
-    return [...this.#providers.values()].map((provider) => ({
-      id: provider.id,
-      model: provider.model,
-      binary: provider.capabilities().binary,
-    }));
+  availableProviders(): ProviderSummary[] {
+    return [...this.#providers.values()].map(({ provider, source, profile }) => {
+      const capabilities = provider.capabilities();
+      return {
+        id: provider.id,
+        model: provider.model,
+        source,
+        ...(profile ? { protocol: profile.protocol } : {}),
+        ...(profile?.preset ? { preset: profile.preset } : {}),
+        binary: capabilities.binary,
+        categorical: capabilities.categorical,
+        ordinal: capabilities.ordinal,
+      };
+    });
   }
 
   provider(): JudgmentProvider {
-    const provider = this.#providers.get(this.#config.provider);
-    if (!provider)
+    const entry = this.#providers.get(this.#config.provider);
+    if (!entry) {
       throw new Error(`dsh-decision: provider "${this.#config.provider}" is not registered.`);
-    return provider;
+    }
+    return entry.provider;
   }
 
   async evaluate(request: JudgmentRequest, signal?: AbortSignal): Promise<JudgmentResult> {
@@ -104,21 +185,5 @@ export class DecisionRuntime {
       throw new ProviderValidationError(`Provider model mismatch: expected "${provider.model}".`);
     }
     return result;
-  }
-
-  /**
-   * Resolve the configured active adapter.
-   * @returns the adapter named by `provider`.
-   * @throws when it was never registered — a missing decision provider fails
-   *   loud at first use rather than silently allowing.
-   */
-  active(): DecisionAdapter {
-    const adapter = this.#adapters.get(this.#config.provider);
-    if (adapter === undefined) {
-      throw new Error(
-        `dsh-decision: provider "${this.#config.provider}" is not a registered adapter.`,
-      );
-    }
-    return adapter;
   }
 }

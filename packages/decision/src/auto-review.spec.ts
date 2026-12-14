@@ -30,7 +30,12 @@ async function install(config: DecisionConfig, risk = 0.5) {
 }
 
 async function attach(config: DecisionConfig, risk: number) {
-  await ctx.plugin(DecisionLayer, { enforcement: "enforce", audit: { enabled: false }, ...config });
+  await ctx.plugin(DecisionLayer, {
+    provider: "jev",
+    enforcement: "enforce",
+    audit: { enabled: false },
+    ...config,
+  });
   const evaluate = vi.fn(async (request: JudgmentRequest) => ({
     provider: "jev",
     answers: Object.fromEntries(

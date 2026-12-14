@@ -2,6 +2,9 @@
     - id: decision
       name: "@techs/dsh-decision"
       config:
-        provider: jev
+        provider: vercel-jev
         enforcement: shadow
         permission: native
+        providers:
+          vercel-jev:
+            preset: vercel-jev

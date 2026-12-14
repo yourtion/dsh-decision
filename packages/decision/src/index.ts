@@ -40,11 +40,11 @@ import {
   type TraceSeam,
   type TraceSink,
 } from "./trace/trace.js";
-import type { DecisionAdapter } from "./types.js";
 import type { JudgmentProvider } from "./judgment.js";
+import { createDshCredentialFetch } from "./dsh-credentials.js";
+import type { JudgmentProtocol } from "./protocols/index.js";
 
 export { Config, resolveConfig } from "./config.js";
-export { connectDshProvider } from "./dsh-credentials.js";
 export type {
   Config as DecisionConfig,
   DecisionMode,
@@ -58,9 +58,40 @@ export type {
   AuditConfig,
 } from "./config.js";
 export { DecisionRuntime } from "./service.js";
+export type { ProtocolSummary, ProviderSummary } from "./service.js";
 export { DecisionError, ProviderValidationError } from "./types.js";
-export { validateAnswer } from "./validation.js";
+export type { DecisionState } from "./types.js";
 export { validateJudgmentRequest, validateJudgmentResult } from "./judgment-validation.js";
+export {
+  BUILTIN_PROTOCOLS,
+  PROVIDER_PRESETS,
+  ProtocolRegistry,
+  createDefaultProtocolRegistry,
+  createOpenAIDecisionsProvider,
+  createOpenRouterDecisionsProvider,
+  createSystemOneProvider,
+  getProviderPreset,
+  isApiKey,
+  isCredentialRef,
+  normalizeBaseUrl,
+  openAIDecisionsProtocol,
+  openRouterDecisionsProtocol,
+  resolveProviderProfile,
+  systemOneProtocol,
+  validateHeaders,
+  validateQuestionKinds,
+  validateTimeoutMs,
+} from "./protocols/index.js";
+export type {
+  BuiltinProtocolId,
+  JudgmentProtocol,
+  ProtocolConnection,
+  ProtocolId,
+  ProviderPreset,
+  ProviderProfileConfig,
+  ResolveProviderProfileOptions,
+  ResolvedProviderProfile,
+} from "./protocols/index.js";
 export { redactText, redactValue } from "./privacy/sanitizer.js";
 export type { OutboundPrivacy, RedactionResult } from "./privacy/sanitizer.js";
 export {
@@ -110,8 +141,6 @@ export type {
   JudgmentRequest,
   JudgmentResult,
   JudgmentUsage,
-  DecisionConnectionConfig,
-  DecisionConnectionSpec,
   JudgmentProvider,
   JudgmentCapabilities,
   CalibrationProfile,
@@ -119,19 +148,6 @@ export type {
 } from "./judgment.js";
 export type { DecisionOrigin } from "./context/provenance.js";
 export type { ToolEffect } from "./policy/tool-effect.js";
-export type {
-  DecisionAdapter,
-  DecisionAnswer,
-  DecisionQuestion,
-  DecisionRequest,
-  DecisionState,
-  NoulAnswer,
-  NoulQuestion,
-  ChoiceAnswer,
-  ChoiceQuestion,
-  ScoreAnswer,
-  ScoreQuestion,
-} from "./types.js";
 
 declare module "@deepseek-ai/cordis" {
   interface Context {
@@ -189,6 +205,7 @@ export default class DecisionLayer extends Service {
       );
     }
     let ownsAuto: (() => boolean) | undefined;
+    this.#bindConfiguredProviders();
     this.#installContext();
     if (spec.permission === "auto") {
       ownsAuto = installAuto(
@@ -214,13 +231,26 @@ export default class DecisionLayer extends Service {
     if (spec.approval.enabled) this.#installApproval();
   }
 
-  /** Provider plugins register through the Cordis service visible as `ctx.decision`. */
-  registerAdapter(adapter: DecisionAdapter): () => void {
-    return this.decision.registerAdapter(adapter);
-  }
-
+  /** External plugins register custom providers through `ctx.decision.registerProvider()`. */
   registerProvider(provider: JudgmentProvider): () => void {
     return this.decision.registerProvider(provider);
+  }
+
+  /** External plugins register custom HTTP protocols through `ctx.decision.registerProtocol()`. */
+  registerProtocol(protocol: JudgmentProtocol): () => void {
+    return this.decision.registerProtocol(protocol);
+  }
+
+  #bindConfiguredProviders(): void {
+    for (const profile of Object.values(this.#spec.providers)) {
+      this.ctx.effect(
+        () =>
+          this.decision.bindConfiguredProfile(profile, (protocol) =>
+            createDshCredentialFetch(this.ctx, profile, protocol.authMode),
+          ),
+        `Decision provider ${profile.id}`,
+      );
+    }
   }
 
   /** Capture accepted input even when routing is disabled. */

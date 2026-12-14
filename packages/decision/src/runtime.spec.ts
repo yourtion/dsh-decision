@@ -22,13 +22,13 @@ function provider(probability: number): JudgmentProvider {
 
 describe("provider runtime contract", () => {
   it("validates every answer before policy consumption", async () => {
-    const runtime = new DecisionRuntime(resolveConfig({}));
+    const runtime = new DecisionRuntime(resolveConfig({ provider: "jev" }));
     runtime.registerProvider(provider(0.5));
     expect((await runtime.evaluate(binaryRequest)).answers.destructive).toEqual({
       kind: "binary",
       probability: 0.5,
     });
-    const invalid = new DecisionRuntime(resolveConfig({}));
+    const invalid = new DecisionRuntime(resolveConfig({ provider: "jev" }));
     invalid.registerProvider(provider(Infinity));
     await expect(invalid.evaluate(binaryRequest)).rejects.toMatchObject({
       name: "ProviderValidationError",
@@ -37,7 +37,7 @@ describe("provider runtime contract", () => {
 
   it("rejects unsupported questions before calling a provider", async () => {
     let calls = 0;
-    const runtime = new DecisionRuntime(resolveConfig({}));
+    const runtime = new DecisionRuntime(resolveConfig({ provider: "jev" }));
     runtime.registerProvider({
       ...provider(0),
       evaluate: async () => {
@@ -57,7 +57,7 @@ describe("provider runtime contract", () => {
   });
 
   it("times out a provider that ignores cancellation", async () => {
-    const runtime = new DecisionRuntime(resolveConfig({ timeoutMs: 10 }));
+    const runtime = new DecisionRuntime(resolveConfig({ provider: "jev", timeoutMs: 10 }));
     runtime.registerProvider({
       id: "jev",
       capabilities: () => ({ binary: true, categorical: false, ordinal: false }),

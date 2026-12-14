@@ -68,7 +68,7 @@ async function setup(options: DecisionConfig = {}) {
   ctx.provide("workingDirectory", { get: () => "/repo" });
   await ctx.plugin(ApprovalService, {});
   await ctx.plugin(PermissionPresetService, {});
-  const layer = await ctx.plugin(DecisionLayer, { ...auto, ...options });
+  const layer = await ctx.plugin(DecisionLayer, { provider: "jev", ...auto, ...options });
   session.append("turn/start", {});
   const presets = ctx.permissionPresets;
   const select = () => presets.set(session, "auto");

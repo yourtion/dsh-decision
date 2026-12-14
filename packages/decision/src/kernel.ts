@@ -1,4 +1,4 @@
-/** Host-neutral guardrail and judgment contracts. No Cordis or Schemastery imports. */
+/** Host-neutral guardrail, judgment, and protocol contracts. No Cordis or Schemastery imports. */
 export {
   buildGuardrailRequest,
   prepareGuardrailRequest,
@@ -30,6 +30,12 @@ export type {
 } from "./policy/risk.js";
 export type { GuardrailSpec, GuardrailFailure, DecisionMode } from "./config.js";
 export type {
+  BinaryQuestion,
+  CategoricalQuestion,
+  OrdinalQuestion,
+  BinaryAnswer,
+  CategoricalAnswer,
+  OrdinalAnswer,
   JudgmentAnswer,
   JudgmentProvider,
   JudgmentQuestion,
@@ -37,21 +43,42 @@ export type {
   JudgmentResult,
   JudgmentUsage,
   JudgmentCapabilities,
-  DecisionConnectionConfig,
-  DecisionConnectionSpec,
+  CalibrationProfile,
+  JudgmentDomain,
 } from "./judgment.js";
 export { DecisionError, ProviderValidationError } from "./types.js";
-export { validateAnswer } from "./validation.js";
+export type { DecisionState } from "./types.js";
 export { validateJudgmentRequest, validateJudgmentResult } from "./judgment-validation.js";
+export {
+  BUILTIN_PROTOCOLS,
+  PROVIDER_PRESETS,
+  ProtocolRegistry,
+  createDefaultProtocolRegistry,
+  createOpenAIDecisionsProvider,
+  createOpenRouterDecisionsProvider,
+  createSystemOneProvider,
+  getProviderPreset,
+  isApiKey,
+  isCredentialRef,
+  normalizeBaseUrl,
+  openAIDecisionsProtocol,
+  openRouterDecisionsProtocol,
+  resolveProviderProfile,
+  systemOneProtocol,
+  validateHeaders,
+  validateQuestionKinds,
+  validateTimeoutMs,
+} from "./protocols/index.js";
 export type {
-  ChoiceAnswer,
-  DecisionAdapter,
-  DecisionAnswer,
-  DecisionQuestion,
-  DecisionRequest,
-  NoulAnswer,
-  ScoreAnswer,
-} from "./types.js";
+  BuiltinProtocolId,
+  JudgmentProtocol,
+  ProtocolConnection,
+  ProtocolId,
+  ProviderPreset,
+  ProviderProfileConfig,
+  ResolveProviderProfileOptions,
+  ResolvedProviderProfile,
+} from "./protocols/index.js";
 export { redactText, redactValue, OUTBOUND_PRIVACY_VERSION } from "./privacy/sanitizer.js";
 export type { OutboundPrivacy, RedactionResult } from "./privacy/sanitizer.js";
 export {

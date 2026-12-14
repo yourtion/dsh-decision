@@ -7,8 +7,7 @@ import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { UserMessage } from "@deepseek-ai/dsh-llm";
 import { describe, expect, it, vi } from "vitest";
 import DecisionLayer from "./index.js";
-import type { DecisionAdapter, DecisionAnswer } from "./types.js";
-import type { JudgmentProvider } from "./judgment.js";
+import type { JudgmentProvider, JudgmentResult } from "./judgment.js";
 import { approvalPolicyVersion } from "./policy/approval.js";
 import { resolveConfig } from "./config.js";
 import { GUARDRAIL_RISKS } from "./policy/risk.js";
@@ -20,13 +19,11 @@ const message = (text: string): UserMessage =>
 
 async function layer(
   config: ConstructorParameters<typeof DecisionLayer>[1],
-  adapter?: DecisionAdapter,
   provider?: JudgmentProvider,
 ) {
   const ctx = new Context();
-  await ctx.plugin(DecisionLayer, config);
+  await ctx.plugin(DecisionLayer, { provider: provider?.id ?? "jev", ...config });
   if (provider) ctx.decision.registerProvider(provider);
-  if (adapter) ctx.decision.registerAdapter(adapter);
   return ctx;
 }
 
@@ -37,22 +34,25 @@ describe("DSH event seam integration", () => {
       id: "context-agent",
       session: { header: { cwd: "/workspace" }, deriveMessages: () => [] },
     } as unknown as Agent;
-    const ctx = await layer({ mode: "enforce", audit: { enabled: false } }, undefined, {
-      id: "jev",
-      capabilities: () => ({ binary: true, categorical: false, ordinal: false }),
-      evaluate: async (request) => {
-        requestSeen = request;
-        return {
-          provider: "jev",
-          answers: Object.fromEntries(
-            Object.keys(request.questions).map((key) => [
-              key,
-              { kind: "binary", probability: 0.01 },
-            ]),
-          ),
-        };
+    const ctx = await layer(
+      { mode: "enforce", audit: { enabled: false } },
+      {
+        id: "jev",
+        capabilities: () => ({ binary: true, categorical: false, ordinal: false }),
+        evaluate: async (request) => {
+          requestSeen = request;
+          return {
+            provider: "jev",
+            answers: Object.fromEntries(
+              Object.keys(request.questions).map((key) => [
+                key,
+                { kind: "binary", probability: 0.01 },
+              ]),
+            ),
+          };
+        },
       },
-    });
+    );
     try {
       await ctx.waterfall(
         "agent/pre-step",
@@ -91,22 +91,25 @@ describe("DSH event seam integration", () => {
         deriveMessages: () => [message("Refactor the settings loader safely")],
       },
     } as unknown as Agent;
-    const ctx = await layer({ mode: "enforce", audit: { enabled: false } }, undefined, {
-      id: "jev",
-      capabilities: () => ({ binary: true, categorical: false, ordinal: false }),
-      evaluate: async (request) => {
-        requestSeen = request;
-        return {
-          provider: "jev",
-          answers: Object.fromEntries(
-            Object.keys(request.questions).map((key) => [
-              key,
-              { kind: "binary", probability: 0.01 },
-            ]),
-          ),
-        };
+    const ctx = await layer(
+      { mode: "enforce", audit: { enabled: false } },
+      {
+        id: "jev",
+        capabilities: () => ({ binary: true, categorical: false, ordinal: false }),
+        evaluate: async (request) => {
+          requestSeen = request;
+          return {
+            provider: "jev",
+            answers: Object.fromEntries(
+              Object.keys(request.questions).map((key) => [
+                key,
+                { kind: "binary", probability: 0.01 },
+              ]),
+            ),
+          };
+        },
       },
-    });
+    );
     try {
       await ctx.waterfall(
         "agent/pre-step",
@@ -146,7 +149,6 @@ describe("DSH event seam integration", () => {
     );
     const ctx = await layer(
       { mode: "enforce", audit: { enabled: false }, guardrail: { risks: disabled } },
-      undefined,
       {
         id: "jev",
         capabilities: () => ({ binary: true, categorical: false, ordinal: false }),
@@ -174,7 +176,6 @@ describe("DSH event seam integration", () => {
         guardrail: { enabled: false },
         judge: { enabled: true },
       },
-      undefined,
       {
         id: "jev",
         capabilities: () => ({ binary: true, categorical: false, ordinal: false }),
@@ -218,15 +219,18 @@ describe("DSH event seam integration", () => {
       },
       {
         id: "jev",
-        calibrated: false,
+        capabilities: () => ({ binary: false, categorical: true, ordinal: false }),
         async evaluate(request) {
           seenTask = request.state;
           return {
-            tier: {
-              kind: "choice",
-              choice: "large",
-              probabilities: { small: 0.1, large: 0.9, insufficient_context: 0 },
-              confidence: 0.9,
+            provider: "jev",
+            answers: {
+              tier: {
+                kind: "categorical",
+                choice: "large",
+                probabilities: { small: 0.1, large: 0.9, insufficient_context: 0 },
+                confidence: 0.9,
+              },
             },
           };
         },
@@ -260,13 +264,6 @@ describe("DSH event seam integration", () => {
     let approvalCalls = 0;
     const ctx = await layer(
       { mode: "enforce", approval: { enabled: true } },
-      {
-        id: "jev",
-        calibrated: false,
-        async evaluate(): Promise<Readonly<Record<string, DecisionAnswer>>> {
-          throw new Error("legacy adapter should not serve v2 judgments");
-        },
-      },
       {
         id: "jev",
         model: "qualified-model",
@@ -336,7 +333,7 @@ describe("DSH event seam integration", () => {
 
   it("keeps native behavior while a shadow provider is pending or fails", async () => {
     let rejectEvaluation: ((reason: Error) => void) | undefined;
-    const pending = new Promise<Readonly<Record<string, DecisionAnswer>>>((_, reject) => {
+    const pending = new Promise<JudgmentResult>((_, reject) => {
       rejectEvaluation = reject;
     });
     const ctx = await layer(
@@ -349,7 +346,11 @@ describe("DSH event seam integration", () => {
         judge: { enabled: true },
         approval: { enabled: true },
       },
-      { id: "jev", calibrated: false, evaluate: async () => pending },
+      {
+        id: "jev",
+        capabilities: () => ({ binary: true, categorical: true, ordinal: true }),
+        evaluate: async () => pending,
+      },
     );
     try {
       const pre = await ctx.waterfall(
@@ -392,12 +393,15 @@ describe("DSH event seam integration", () => {
   });
 
   it("sends unqualified machine allows to human, or rejects under uncertain=deny", async () => {
-    const adapter: DecisionAdapter = {
+    const provider: JudgmentProvider = {
       id: "jev",
-      calibrated: true, // The legacy boolean is deliberately insufficient in v2.
+      capabilities: () => ({ binary: true, categorical: false, ordinal: false }),
       evaluate: async () => ({
-        withinScope: { kind: "noul", probability: 0.99 },
-        reasonMatchesAction: { kind: "noul", probability: 0.99 },
+        provider: "jev",
+        answers: {
+          withinScope: { kind: "binary", probability: 0.99 },
+          reasonMatchesAction: { kind: "binary", probability: 0.99 },
+        },
       }),
     };
     for (const uncertain of ["human", "deny"] as const) {
@@ -408,7 +412,7 @@ describe("DSH event seam integration", () => {
           machine: { uncertain },
           guardrail: { enabled: false },
         },
-        adapter,
+        provider,
       );
       try {
         let humanCalled = false;
@@ -439,10 +443,16 @@ describe("DSH event seam integration", () => {
       },
       {
         id: "jev",
-        calibrated: true,
+        capabilities: () => ({ binary: true, categorical: false, ordinal: false }),
         evaluate: async () => {
           calls += 1;
-          return { allow: { kind: "noul", probability: 1 } };
+          return {
+            provider: "jev",
+            answers: {
+              withinScope: { kind: "binary", probability: 1 },
+              reasonMatchesAction: { kind: "binary", probability: 1 },
+            },
+          };
         },
       },
     );
@@ -470,7 +480,7 @@ describe("DSH event seam integration", () => {
         },
         {
           id: "jev",
-          calibrated: false,
+          capabilities: () => ({ binary: true, categorical: false, ordinal: false }),
           evaluate: async () => {
             throw new Error("provider unavailable");
           },
@@ -506,7 +516,6 @@ describe("DSH event seam integration", () => {
         },
         judge: { enabled: true },
       },
-      undefined,
       {
         id: "jev",
         model: "test-model",
@@ -576,7 +585,6 @@ describe("DSH event seam integration", () => {
           },
         },
       },
-      undefined,
       {
         id: "jev",
         model: "test-model",
@@ -611,21 +619,24 @@ describe("DSH event seam integration", () => {
 
   it("redacts secrets from guardrail state before the provider sees it", async () => {
     const seen: unknown[] = [];
-    const ctx = await layer({ mode: "enforce" }, undefined, {
-      id: "jev",
-      model: "test-model",
-      capabilities: () => ({ binary: true, categorical: false, ordinal: false }),
-      evaluate: async (request) => {
-        seen.push(request.state);
-        return {
-          provider: "jev",
-          model: "test-model",
-          answers: Object.fromEntries(
-            GUARDRAIL_RISKS.map((risk) => [risk, { kind: "binary", probability: 0.01 }]),
-          ),
-        };
+    const ctx = await layer(
+      { mode: "enforce" },
+      {
+        id: "jev",
+        model: "test-model",
+        capabilities: () => ({ binary: true, categorical: false, ordinal: false }),
+        evaluate: async (request) => {
+          seen.push(request.state);
+          return {
+            provider: "jev",
+            model: "test-model",
+            answers: Object.fromEntries(
+              GUARDRAIL_RISKS.map((risk) => [risk, { kind: "binary", probability: 0.01 }]),
+            ),
+          };
+        },
       },
-    });
+    );
     try {
       await ctx.waterfall(
         "tools/pre-execute",
@@ -650,21 +661,24 @@ describe("DSH event seam integration", () => {
     const dir = await mkdtemp(join(tmpdir(), "decision-harness-"));
     const path = join(dir, "audit.jsonl");
     const events: unknown[] = [];
-    const ctx = await layer({ mode: "enforce", audit: { path } }, undefined, {
-      id: "jev",
-      model: "test-model",
-      capabilities: () => ({ binary: true, categorical: false, ordinal: false }),
-      evaluate: async (request) => ({
-        provider: "jev",
+    const ctx = await layer(
+      { mode: "enforce", audit: { path } },
+      {
+        id: "jev",
         model: "test-model",
-        answers: Object.fromEntries(
-          Object.keys(request.questions).map((risk) => [
-            risk,
-            { kind: "binary", probability: risk === "destructive" ? 0.95 : 0.01 },
-          ]),
-        ),
-      }),
-    });
+        capabilities: () => ({ binary: true, categorical: false, ordinal: false }),
+        evaluate: async (request) => ({
+          provider: "jev",
+          model: "test-model",
+          answers: Object.fromEntries(
+            Object.keys(request.questions).map((risk) => [
+              risk,
+              { kind: "binary", probability: risk === "destructive" ? 0.95 : 0.01 },
+            ]),
+          ),
+        }),
+      },
+    );
     try {
       ctx.on("decision/trace", (record) => {
         events.push(record);
@@ -693,6 +707,53 @@ describe("DSH event seam integration", () => {
       expect(lines).toHaveLength(1);
       expect(JSON.parse(lines[0]!).action).toBe("deny");
       await rm(dir, { recursive: true, force: true });
+    } finally {
+      await ctx.fiber.dispose();
+    }
+  });
+
+  it("boots cleanly in shadow mode without keys and binds built-in and custom protocols", async () => {
+    const ctx = new Context();
+    await ctx.plugin(DecisionLayer, {
+      provider: "vercel-jev",
+      enforcement: "shadow",
+      audit: { enabled: false },
+      providers: {
+        "vercel-jev": { preset: "vercel-jev" },
+        "late-custom": {
+          protocol: "late-http",
+          baseUrl: "https://late.example.test",
+          model: "late-1",
+        },
+      },
+    });
+    try {
+      expect(ctx.decision.decision.availableProviders().map((p) => p.id)).toEqual(["vercel-jev"]);
+      const disposeProto = ctx.decision.registerProtocol({
+        id: "late-http",
+        label: "Late HTTP",
+        probabilitySource: "native",
+        authMode: "optional",
+        defaultTimeoutMs: 2_000,
+        createProvider: (conn) => ({
+          id: conn.id,
+          model: conn.model,
+          capabilities: () => ({ binary: true, categorical: false, ordinal: false }),
+          evaluate: async (req) => ({
+            provider: conn.id,
+            model: conn.model,
+            answers: Object.fromEntries(
+              Object.keys(req.questions).map((k) => [k, { kind: "binary", probability: 0.05 }]),
+            ),
+          }),
+        }),
+      });
+      expect(ctx.decision.decision.availableProviders().map((p) => p.id)).toEqual([
+        "vercel-jev",
+        "late-custom",
+      ]);
+      disposeProto();
+      expect(ctx.decision.decision.availableProviders().map((p) => p.id)).toEqual(["vercel-jev"]);
     } finally {
       await ctx.fiber.dispose();
     }

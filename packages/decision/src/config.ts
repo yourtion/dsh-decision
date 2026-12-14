@@ -1,7 +1,8 @@
 /**
  * Core plugin configuration: raw schemastery validation plus an explicit
  * `resolveConfig()` step that fills every default in one visible place.
- * Provider credentials live in the adapter packages (e.g. dsh-decision-jev).
+ * Provider connections and presets can live directly in `providers`, or
+ * external plugins can register custom providers/protocols via `ctx.decision`.
  * @module dsh-decision/config
  */
 
@@ -9,6 +10,11 @@ import z from "@deepseek-ai/schemastery";
 import type { OutboundPrivacy } from "./privacy/sanitizer.js";
 import { defaultAuditPath } from "./trace/trace.js";
 import { TOOL_EFFECTS, type ToolEffect } from "./policy/tool-effect.js";
+import {
+  resolveProviderProfile,
+  type ProviderProfileConfig,
+  type ResolvedProviderProfile,
+} from "./protocols/index.js";
 import {
   resolveGuardrailRisks,
   GUARDRAIL_RISKS,
@@ -130,8 +136,10 @@ export interface AuditConfig {
 
 /** Raw plugin config; every field optional, defaults live in {@link resolveConfig}. */
 export interface Config {
-  /** Active adapter id; must match an adapter registered on `ctx.decision` (e.g. by dsh-decision-jev). */
+  /** Active provider id; matches an entry in `providers` or a plugin-registered provider. */
   readonly provider?: string;
+  /** Built-in protocol provider configurations keyed by provider id. */
+  readonly providers?: Readonly<Record<string, ProviderProfileConfig>>;
   /** Maximum duration of one JudgmentProvider evaluation. */
   readonly timeoutMs?: number;
   readonly permission?: PermissionMode;
@@ -152,6 +160,19 @@ const probability = z.number().min(0).max(1);
 /** Schemastery validation for {@link Config}; structural defaults come from {@link resolveConfig}. */
 export const Config: z<Config> = z.object({
   provider: z.string(),
+  providers: z.dict(
+    z.object({
+      preset: z.string(),
+      protocol: z.string(),
+      baseUrl: z.string(),
+      model: z.string(),
+      apiKey: z.string(),
+      apiKeyEnv: z.string(),
+      timeoutMs: z.number().min(1),
+      headers: z.dict(z.string()),
+      questionKinds: z.array(z.union(["binary", "categorical", "ordinal"] as const)),
+    }),
+  ),
   timeoutMs: z.number().min(1),
   permission: z.union(["native", "machine", "auto"] as const),
   enforcement: z.union(["shadow", "enforce"] as const),
@@ -311,6 +332,7 @@ export interface ApprovalSpec {
 /** Resolved configuration: every field concrete, computed once at plugin load. */
 export interface ResolvedConfig {
   readonly provider: string;
+  readonly providers: Readonly<Record<string, ResolvedProviderProfile>>;
   readonly timeoutMs: number;
   readonly permission: PermissionMode;
   readonly enforcement: EnforcementMode;
@@ -499,8 +521,24 @@ export function resolveConfig(config: Config): ResolvedConfig {
     throw new Error("dsh-decision: routing is enabled but routing.routes is empty.");
   }
 
+  if (config.provider !== undefined && !config.provider.trim()) {
+    throw new Error("dsh-decision: provider must be non-empty.");
+  }
+  const providersEntries: Array<[string, ResolvedProviderProfile]> = [];
+  for (const [id, profileConfig] of Object.entries(config.providers ?? {})) {
+    if (!id.trim()) {
+      throw new Error("dsh-decision: providers keys must be non-empty.");
+    }
+    providersEntries.push([
+      id,
+      resolveProviderProfile(id, profileConfig, { requireApiKey: false, requireModel: true }),
+    ]);
+  }
+  const providers = Object.fromEntries(providersEntries);
+
   return {
-    provider: config.provider ?? "jev",
+    provider: config.provider ?? Object.keys(providers)[0] ?? "vercel-jev",
+    providers,
     timeoutMs,
     permission,
     enforcement,

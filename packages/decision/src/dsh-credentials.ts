@@ -1,5 +1,13 @@
 import type { Context } from "@deepseek-ai/cordis";
-import type { DecisionConnectionConfig } from "./judgment.js";
+import {
+  isApiKey,
+  isCredentialRef,
+  type JudgmentProtocol,
+  type ResolvedProviderProfile,
+} from "./protocols/index.js";
+import { DecisionError } from "./types.js";
+
+export { isApiKey, isCredentialRef };
 
 export interface CredentialInfo {
   readonly configured: boolean;
@@ -16,45 +24,92 @@ export interface CredentialService {
   unset(ref: string): Promise<void>;
 }
 
-export const isCredentialRef = (ref: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*$/.test(ref);
-export const isApiKey = (value: string): boolean => /^[\x21-\x7e]+$/.test(value);
+export interface ProfileCredentialStatus extends CredentialInfo {
+  readonly available: boolean;
+  readonly removable: boolean;
+  readonly reference?: string;
+}
 
 export function credentialService(ctx: Context): CredentialService | undefined {
   return ctx.get("credentials");
 }
 
-/** Validate at startup and resolve again at the transport boundary for key rotation. */
-export async function connectDshProvider(
+export function defaultCredentialRef(id: string): string {
+  const sanitized = id
+    .replace(/[^A-Za-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .toUpperCase();
+  return `DSH_DECISION_${sanitized || "PROVIDER"}_API_KEY`;
+}
+
+/** Inspect credential state for the Web panel without resolving raw secret values. */
+export async function describeProfileCredential(
   ctx: Context,
-  config: DecisionConnectionConfig,
-  id: string,
-  defaultRef?: string,
-): Promise<{ apiKey: string; fetchWithCredential: typeof fetch }> {
-  const ref = config.apiKeyEnv ?? defaultRef;
-  const readKey = async (): Promise<string> => {
-    let key = config.apiKey?.trim();
+  profile: Pick<ResolvedProviderProfile, "id" | "apiKey" | "apiKeyEnv">,
+  writable = true,
+): Promise<ProfileCredentialStatus> {
+  const service = credentialService(ctx);
+  const ref = profile.apiKeyEnv;
+  const inline = !!profile.apiKey?.trim();
+  const validRef = ref && isCredentialRef(ref) ? ref : undefined;
+  const info = await service
+    ?.describe(validRef ?? defaultCredentialRef(profile.id))
+    .catch(() => undefined);
+  const env = !!(ref && process.env[ref]?.trim());
+  return {
+    available: !!info,
+    writable: writable && info?.writable === true,
+    removable:
+      !inline && !!validRef && !!info?.configured && info.source !== "env" && info.writable,
+    configured: inline || (validRef !== undefined && info?.configured === true) || env,
+    source: inline
+      ? "inline"
+      : ((validRef ? info?.source : undefined) ?? (env ? "env" : undefined)),
+    masked: !inline && validRef ? info?.masked : undefined,
+    reference: validRef,
+  };
+}
+
+/** Resolve credentials at request time so host key rotations apply without plugin reload. */
+export function createDshCredentialFetch(
+  ctx: Context,
+  profile: ResolvedProviderProfile,
+  authMode: JudgmentProtocol["authMode"],
+  baseFetch: typeof fetch = fetch,
+): typeof fetch {
+  const readKey = async (): Promise<string | undefined> => {
+    let key = profile.apiKey?.trim();
+    const ref = profile.apiKeyEnv;
     if (!key && ref && isCredentialRef(ref)) {
       try {
         key = (await credentialService(ctx)?.resolve(ref))?.value.trim();
       } catch {
-        throw new Error(`dsh-decision-${id}: failed to read the configured credential.`);
+        throw new DecisionError(
+          `dsh-decision: failed to read the configured credential for "${profile.id}".`,
+        );
       }
     }
     if (!key && ref) key = process.env[ref]?.trim();
-    if (!key)
-      throw new Error(`dsh-decision-${id}: configure a credential using apiKeyEnv or set apiKey.`);
-    if (!isApiKey(key))
-      throw new Error(`dsh-decision-${id}: the configured credential contains invalid characters.`);
+    if (!key) {
+      if (authMode === "optional") return undefined;
+      throw new DecisionError(`dsh-decision: provider "${profile.id}" has no API key configured.`);
+    }
+    if (!isApiKey(key)) {
+      throw new DecisionError(
+        `dsh-decision: provider "${profile.id}" credential contains invalid characters.`,
+      );
+    }
     return key;
   };
-  return {
-    apiKey: await readKey(),
-    async fetchWithCredential(input, init) {
-      const key = await readKey();
-      init?.signal?.throwIfAborted();
-      const headers = new Headers(init?.headers);
+
+  return async (input, init) => {
+    init?.signal?.throwIfAborted();
+    const key = await readKey();
+    init?.signal?.throwIfAborted();
+    const headers = new Headers(init?.headers);
+    if (key !== undefined) {
       headers.set("authorization", `Bearer ${key}`);
-      return fetch(input, { ...init, headers });
-    },
+    }
+    return baseFetch(input, { ...init, headers });
   };
 }
