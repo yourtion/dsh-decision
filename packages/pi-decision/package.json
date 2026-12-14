@@ -1,8 +1,9 @@
 {
   "name": "@techs/pi-decision",
   "version": "0.3.2",
-  "description": "Tool guardrail for pi with Jev, OpenAI and OpenRouter Decisions providers",
+  "description": "Tool guardrail for pi using @techs/dsh-decision built-in protocols and presets",
   "keywords": [
+    "decisions-api",
     "guardrail",
     "jev",
     "openai",
@@ -21,6 +22,7 @@
   "files": [
     "src",
     "lib",
+    "README.md",
     "README.zh-CN.md"
   ],
   "type": "module",
@@ -35,10 +37,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@techs/dsh-decision": "workspace:~",
-    "@techs/dsh-decision-jev": "workspace:~",
-    "@techs/dsh-decision-openai": "workspace:~",
-    "@techs/dsh-decision-openrouter": "workspace:~"
+    "@techs/dsh-decision": "workspace:~"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "^0.87.1",

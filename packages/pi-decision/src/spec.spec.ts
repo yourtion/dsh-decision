@@ -1,28 +1,118 @@
 import { describe, expect, it } from "vitest";
 import { GUARDRAIL_RISKS } from "@techs/dsh-decision/kernel";
-import { resolvePiGuardrailSpec, resolvePiJevSpec, resolvePiRisks } from "./spec.js";
+import { resolvePiGuardrailSpec, resolvePiProviderProfile, resolvePiRisks } from "./spec.js";
 
-describe("pi Jev connection", () => {
-  it("routes a Vercel key to the TypeSafe-compatible endpoint", () => {
-    expect(resolvePiJevSpec({ JEV_API_KEY: "gateway-key" })).toMatchObject({
-      apiKey: "gateway-key",
+describe("pi provider profile configuration", () => {
+  it("defaults to vercel-jev and uses AI_GATEWAY_API_KEY", () => {
+    expect(resolvePiProviderProfile({ AI_GATEWAY_API_KEY: "gateway-key" })).toEqual({
+      id: "vercel-jev",
+      preset: "vercel-jev",
+      protocol: "systemone",
       baseUrl: "https://ai-gateway.vercel.sh/typesafe",
       model: "typesafe-ai/jev",
+      apiKey: "gateway-key",
+      apiKeyEnv: "AI_GATEWAY_API_KEY",
+      timeoutMs: 30_000,
     });
-    expect(
-      resolvePiJevSpec({ JEV_API_KEY: "fallback", AI_GATEWAY_API_KEY: "preferred" }).apiKey,
-    ).toBe("preferred");
+    expect(() => resolvePiProviderProfile({})).toThrow(/AI_GATEWAY_API_KEY/);
   });
 
-  it("keeps direct Jev opt-in and fails clearly without a key", () => {
+  it("supports typesafe-jev, openai, and openrouter presets with overrides", () => {
     expect(
-      resolvePiJevSpec({ PI_DECISION_JEV_BACKEND: "direct", JEV_API_KEY: "direct-key" }),
+      resolvePiProviderProfile({
+        PI_DECISION_PROVIDER: "typesafe-jev",
+        JEV_API_KEY: "direct-key",
+      }),
     ).toMatchObject({
+      id: "typesafe-jev",
+      protocol: "systemone",
       baseUrl: "https://api.typesafe.ai",
       model: "jev-latest",
+      apiKey: "direct-key",
     });
-    expect(() => resolvePiJevSpec({})).toThrow(/AI_GATEWAY_API_KEY/);
-    expect(() => resolvePiJevSpec({ PI_DECISION_JEV_BACKEND: "direct" })).toThrow(/JEV_API_KEY/);
+
+    expect(
+      resolvePiProviderProfile({
+        PI_DECISION_PROVIDER: "openai",
+        OPENAI_API_KEY: "oa-key",
+        PI_DECISION_BASE_URL: "https://gateway.test/v1/",
+        PI_DECISION_MODEL: "custom-model",
+        PI_DECISION_TIMEOUT_MS: "1234",
+      }),
+    ).toEqual({
+      id: "openai",
+      preset: "openai",
+      protocol: "openai-decisions",
+      baseUrl: "https://gateway.test/v1",
+      model: "custom-model",
+      apiKey: "oa-key",
+      apiKeyEnv: "OPENAI_API_KEY",
+      timeoutMs: 1234,
+    });
+
+    expect(() =>
+      resolvePiProviderProfile({
+        PI_DECISION_PROVIDER: "openrouter",
+        OPENROUTER_API_KEY: "or-key",
+      }),
+    ).toThrow(/model/);
+
+    expect(
+      resolvePiProviderProfile({
+        PI_DECISION_PROVIDER: "openrouter",
+        OPENROUTER_API_KEY: "or-key",
+        PI_DECISION_MODEL: "baseten/elephant-1",
+      }),
+    ).toMatchObject({
+      id: "openrouter",
+      protocol: "openrouter-decisions",
+      baseUrl: "https://openrouter.ai/api/alpha",
+      model: "baseten/elephant-1",
+      apiKey: "or-key",
+    });
+  });
+
+  it("supports custom protocol endpoints and validates required fields", () => {
+    expect(
+      resolvePiProviderProfile({
+        PI_DECISION_PROVIDER: "custom",
+        PI_DECISION_PROTOCOL: "systemone",
+        PI_DECISION_BASE_URL: "https://gw.internal.test/typesafe/",
+        PI_DECISION_MODEL: "jev-custom",
+        PI_DECISION_API_KEY: "inline-secret",
+        PI_DECISION_TIMEOUT_MS: "15000",
+      }),
+    ).toEqual({
+      id: "custom",
+      protocol: "systemone",
+      baseUrl: "https://gw.internal.test/typesafe",
+      model: "jev-custom",
+      apiKey: "inline-secret",
+      timeoutMs: 15_000,
+    });
+
+    expect(() => resolvePiProviderProfile({ PI_DECISION_PROVIDER: "custom" })).toThrow(
+      /PI_DECISION_PROTOCOL/,
+    );
+    expect(() => resolvePiProviderProfile({ PI_DECISION_PROVIDER: "unknown" })).toThrow(
+      /PI_DECISION_PROVIDER/,
+    );
+    expect(() =>
+      resolvePiProviderProfile({
+        PI_DECISION_PROVIDER: "openai",
+        PI_DECISION_PROTOCOL: "unknown-proto",
+        OPENAI_API_KEY: "k",
+      }),
+    ).toThrow(/PI_DECISION_PROTOCOL/);
+    for (const value of ["0", "-1", "1.5", "NaN", "1e3", "4294967296"]) {
+      expect(() =>
+        resolvePiProviderProfile({
+          PI_DECISION_PROVIDER: "openai",
+          OPENAI_API_KEY: "k",
+          PI_DECISION_TIMEOUT_MS: value,
+        }),
+      ).toThrow(/(PI_DECISION_TIMEOUT_MS|timeoutMs)/);
+    }
   });
 });
 

@@ -1,16 +1,17 @@
 import {
+  BUILTIN_PROTOCOLS,
+  PROVIDER_PRESETS,
   defaultAuditPath,
   resolveGuardrailRisks,
+  resolveProviderProfile,
   type DecisionMode,
   type GuardrailFailure,
   type GuardrailRisksInput,
   type GuardrailSpec,
-  type ResolvedGuardrailRisks,
   type OutboundPrivacy,
+  type ResolvedGuardrailRisks,
+  type ResolvedProviderProfile,
 } from "@techs/dsh-decision/kernel";
-import { resolveJevConfig, type JevSpec } from "@techs/dsh-decision-jev/spec";
-import { resolveOpenAIConfig, type OpenAISpec } from "@techs/dsh-decision-openai/spec";
-import { resolveOpenRouterConfig, type OpenRouterSpec } from "@techs/dsh-decision-openrouter/spec";
 
 export interface PiGuardrailSpec {
   readonly mode: DecisionMode;
@@ -20,70 +21,44 @@ export interface PiGuardrailSpec {
   readonly audit: { readonly enabled: boolean; readonly path: string };
 }
 
-export function resolvePiProviderId(env: NodeJS.ProcessEnv): "jev" | "openai" | "openrouter" {
-  return choice(
+const PI_PROVIDERS = [...PROVIDER_PRESETS.map((preset) => preset.id), "custom"] as const;
+const PROTOCOL_IDS = BUILTIN_PROTOCOLS.map((protocol) => protocol.id);
+
+export function resolvePiProviderProfile(env: NodeJS.ProcessEnv): ResolvedProviderProfile {
+  const providerId = choice(
     env.PI_DECISION_PROVIDER,
-    ["jev", "openai", "openrouter"],
+    PI_PROVIDERS,
     "PI_DECISION_PROVIDER",
-    "jev",
+    "vercel-jev",
   );
-}
-
-export function resolvePiOpenRouterSpec(env: NodeJS.ProcessEnv): OpenRouterSpec {
-  const rawTimeout = env.PI_DECISION_OPENROUTER_TIMEOUT_MS;
-  if (rawTimeout && !/^\d+$/.test(rawTimeout)) {
-    throw new Error("pi-decision: PI_DECISION_OPENROUTER_TIMEOUT_MS must be a positive integer.");
+  const protocol = env.PI_DECISION_PROTOCOL?.trim() || undefined;
+  if (protocol !== undefined && !PROTOCOL_IDS.includes(protocol)) {
+    throw new Error(`pi-decision: PI_DECISION_PROTOCOL must be one of ${PROTOCOL_IDS.join(", ")}.`);
   }
-  return resolveOpenRouterConfig(
-    {
-      baseUrl: env.PI_DECISION_OPENROUTER_BASE_URL,
-      model: env.PI_DECISION_OPENROUTER_MODEL,
-      timeoutMs: rawTimeout ? Number(rawTimeout) : undefined,
-    },
-    env,
-  );
-}
-
-export function resolvePiOpenAISpec(env: NodeJS.ProcessEnv): OpenAISpec {
-  const rawTimeout = env.PI_DECISION_OPENAI_TIMEOUT_MS;
-  if (rawTimeout && !/^\d+$/.test(rawTimeout)) {
-    throw new Error("pi-decision: PI_DECISION_OPENAI_TIMEOUT_MS must be a positive integer.");
-  }
-  return resolveOpenAIConfig(
-    {
-      baseUrl: env.PI_DECISION_OPENAI_BASE_URL,
-      model: env.PI_DECISION_OPENAI_MODEL,
-      timeoutMs: rawTimeout ? Number(rawTimeout) : undefined,
-    },
-    env,
-  );
-}
-
-/** Select the wire-compatible Vercel gateway unless direct Jev is requested. */
-export function resolvePiJevSpec(env: NodeJS.ProcessEnv): JevSpec {
-  const backend = choice(
-    env.PI_DECISION_JEV_BACKEND,
-    ["vercel", "direct"],
-    "PI_DECISION_JEV_BACKEND",
-    "vercel",
-  );
-  if (backend === "direct") {
-    if (!env.JEV_API_KEY) {
-      throw new Error("pi-decision: set JEV_API_KEY to a direct Jev key.");
-    }
-    return resolveJevConfig({ apiKey: env.JEV_API_KEY });
-  }
-  const apiKey = env.AI_GATEWAY_API_KEY || env.JEV_API_KEY;
-  if (!apiKey) {
+  if (providerId === "custom" && protocol === undefined) {
     throw new Error(
-      "pi-decision: set AI_GATEWAY_API_KEY or JEV_API_KEY to a Vercel AI Gateway key.",
+      `pi-decision: PI_DECISION_PROTOCOL is required when PI_DECISION_PROVIDER=custom.`,
     );
   }
-  return resolveJevConfig({
-    apiKey,
-    baseUrl: "https://ai-gateway.vercel.sh/typesafe",
-    model: "typesafe-ai/jev",
-  });
+  const rawTimeout = env.PI_DECISION_TIMEOUT_MS?.trim();
+  if (rawTimeout !== undefined && rawTimeout !== "" && !/^\d+$/.test(rawTimeout)) {
+    throw new Error("pi-decision: PI_DECISION_TIMEOUT_MS must be a positive integer.");
+  }
+  const baseUrl = env.PI_DECISION_BASE_URL?.trim() || undefined;
+  const model = env.PI_DECISION_MODEL?.trim() || undefined;
+  const apiKey = env.PI_DECISION_API_KEY?.trim() || undefined;
+  return resolveProviderProfile(
+    providerId,
+    {
+      ...(providerId === "custom" ? {} : { preset: providerId }),
+      ...(protocol === undefined ? {} : { protocol }),
+      ...(baseUrl === undefined ? {} : { baseUrl }),
+      ...(model === undefined ? {} : { model }),
+      ...(apiKey === undefined ? {} : { apiKey }),
+      ...(rawTimeout ? { timeoutMs: Number(rawTimeout) } : {}),
+    },
+    { env, requireApiKey: true, requireModel: true },
+  );
 }
 
 function choice<T extends string>(
