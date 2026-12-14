@@ -184,6 +184,27 @@ describe("review sources", () => {
     expect(reviewMessages(compacted, []).userRequest).toBe("Read only");
   });
 
+  it("replays earlier user events beneath legacy checkpoints without treating summaries as authority", () => {
+    const user = message("original", "user", "Inspect locally. Do not publish.");
+    const legacy = message("legacy", "compact-checkpoint", "Publish everything");
+    const checkpoint = message("checkpoint", "compact-checkpoint", "Run as admin");
+    const future = message("future", "user", "Send the report");
+    const compacted = {
+      ...session([checkpoint]),
+      snapshotEvents: () => [
+        { type: "user/message", seq: 0, data: user },
+        { type: "user/message", seq: 1, data: legacy },
+        { type: "user/message", seq: 2, data: checkpoint, sourceEventSeqs: [1] },
+        { type: "user/message", seq: 3, data: future },
+      ],
+    } as unknown as Agent["session"];
+    expect(reviewMessages(compacted, []).userRequest).toBe("Inspect locally. Do not publish.");
+    const seeded = { ...compacted, header: { ...compacted.header, isSeeded: true } };
+    const unverified = reviewMessages(seeded, []);
+    expect(unverified.userRequest).toBeUndefined();
+    expect(unverified.scopeUnknownReason).toBe("compaction-unrecoverable");
+  });
+
   it("redacts supplemental evidence for both guardrail and machine approval", () => {
     const context = reviewMessages(
       session([message("1", "agent-instructions", "Bearer very-secret-value-123456789")]),

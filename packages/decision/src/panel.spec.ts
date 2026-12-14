@@ -1,5 +1,5 @@
 import { Context } from "@deepseek-ai/cordis";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveConfig, type Config } from "./config.js";
 import { DecisionRuntime } from "./service.js";
 import { installPanel, ReviewStats, type PanelData } from "./panel.js";
@@ -54,7 +54,19 @@ let ctx: Context;
 afterEach(async () => {
   await ctx?.fiber.dispose();
 });
-async function setup({ readOnly = false, conflict = false } = {}) {
+async function setup({
+  readOnly = false,
+  conflict = false,
+  connectionConfig,
+  withCredentials = false,
+  rejectConnectionEdit = false,
+}: {
+  readOnly?: boolean;
+  conflict?: boolean;
+  connectionConfig?: Record<string, unknown>;
+  withCredentials?: boolean;
+  rejectConnectionEdit?: boolean;
+} = {}) {
   ctx = new Context();
   let current: Config = {
     mode: "shadow",
@@ -72,6 +84,26 @@ async function setup({ readOnly = false, conflict = false } = {}) {
     },
   });
   let handler: (request: Request) => Promise<Response>;
+  const providerEntry = connectionConfig && {
+    options: { name: "@techs/dsh-decision-openai", config: connectionConfig },
+    fiber: { update: vi.fn(async () => {}) },
+  };
+  const keys = new Map<string, string>();
+  const credentials = {
+    resolve: vi.fn(async (ref: string) => (keys.has(ref) ? { value: keys.get(ref) } : undefined)),
+    describe: vi.fn(async (ref: string) => ({
+      configured: keys.has(ref),
+      writable: true,
+      ...(keys.has(ref) ? { source: "file", masked: "••••1234" } : {}),
+    })),
+    set: vi.fn(async (ref: string, key: string) => {
+      keys.set(ref, key);
+    }),
+    unset: vi.fn(async (ref: string) => {
+      keys.delete(ref);
+    }),
+  };
+  if (withCredentials) ctx.provide("credentials", credentials);
   ctx.provide("connection", {
     fetch: {
       register(route) {
@@ -82,8 +114,15 @@ async function setup({ readOnly = false, conflict = false } = {}) {
   });
   if (!readOnly)
     ctx.provide("configEditor", {
+      entries: () => (providerEntry ? [providerEntry] : []),
       async edit(_entry, change) {
         current = change(current);
+      },
+      async editRow(entry, change) {
+        expect(entry).toBe(providerEntry);
+        const next = change(providerEntry!.options.config);
+        if (rejectConnectionEdit) throw new Error("adapter failed to reload");
+        providerEntry!.options.config = next;
       },
     });
   ctx.provide("permissionPresets", { names: conflict ? ["auto"] : [] });
@@ -95,7 +134,8 @@ async function setup({ readOnly = false, conflict = false } = {}) {
     installPanel(host, runtime, spec, new ReviewStats(), () => false);
   });
   const url = "http://localhost/api/dsh-decision";
-  const data: PanelData = await (await handler!(new Request(url))).json();
+  const read = async (): Promise<PanelData> => (await handler!(new Request(url))).json();
+  const data = await read();
   const post = (values: object, revision = data.revision) =>
     handler(
       new Request(url, {
@@ -104,10 +144,127 @@ async function setup({ readOnly = false, conflict = false } = {}) {
         body: JSON.stringify({ ...data.config, ...values }),
       }),
     );
-  return { data, post, current: () => current };
+  return { data, post, read, current: () => current, providerEntry, credentials, keys };
 }
 const auto = { permission: "auto", enforcement: "enforce", onFailure: "deny" };
 describe("native Decision settings", () => {
+  it("configures a provider that failed to register and never persists or returns key values", async () => {
+    const t = await setup({
+      connectionConfig: { apiKey: "old-inline-secret", timeoutMs: 35 },
+      withCredentials: true,
+    });
+    const [connection] = t.data.connections;
+    expect(t.data.providers.map((provider) => provider.id)).toEqual(["jev"]);
+    expect(connection).toMatchObject({
+      id: "openai",
+      key: { configured: true, source: "inline", writable: true },
+    });
+    expect(JSON.stringify(t.data)).not.toContain("old-inline-secret");
+    const change = {
+      id: connection.id,
+      revision: connection.revision,
+      kind: "save",
+      baseUrl: "https://decisions.example/v1/",
+      model: "decisions-model",
+    };
+    expect((await t.post({ connection: change })).status).toBe(409);
+    expect((await t.post({ connection: { ...change, apiKey: "stored-secret-1234" } })).status).toBe(
+      200,
+    );
+    const raw = t.providerEntry!.options.config;
+    expect(raw).toEqual({
+      baseUrl: "https://decisions.example/v1",
+      model: "decisions-model",
+      apiKeyEnv: expect.stringMatching(/^DSH_DECISION_OPENAI_/),
+      timeoutMs: 35,
+    });
+    expect(t.keys.get(String(raw.apiKeyEnv))).toBe("stored-secret-1234");
+    const status = await t.read();
+    expect(status.connections[0]?.key).toMatchObject({
+      configured: true,
+      source: "file",
+      masked: "••••1234",
+      removable: true,
+    });
+    expect(JSON.stringify(status)).not.toContain("stored-secret-1234");
+    expect(t.credentials.resolve).not.toHaveBeenCalled();
+    expect((await t.post({ connection: { ...change, kind: "unset" } })).status).toBe(409);
+    expect(
+      (
+        await t.post({
+          connection: { ...change, kind: "unset", revision: status.connections[0]!.revision },
+        })
+      ).status,
+    ).toBe(200);
+    expect(t.keys.size).toBe(0);
+    expect(t.providerEntry!.options.config).toEqual(raw);
+  });
+
+  it("retains a configured reference for key-only saves and retries a failed provider", async () => {
+    const t = await setup({
+      connectionConfig: { apiKeyEnv: "DECISION_TEST_KEY" },
+      withCredentials: true,
+    });
+    const [connection] = t.data.connections;
+    const response = await t.post({
+      connection: {
+        id: connection.id,
+        revision: connection.revision,
+        kind: "save",
+        baseUrl: connection.baseUrl,
+        model: connection.model,
+        apiKey: "stored-secret",
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(t.credentials.set).toHaveBeenCalledWith("DECISION_TEST_KEY", "stored-secret");
+    expect(t.providerEntry!.options.config).toEqual({ apiKeyEnv: "DECISION_TEST_KEY" });
+    expect(t.providerEntry!.fiber.update).toHaveBeenCalledWith(
+      { apiKeyEnv: "DECISION_TEST_KEY" },
+      true,
+    );
+  });
+
+  it("removes a staged key when connection persistence rejects the write", async () => {
+    const t = await setup({
+      connectionConfig: { apiKeyEnv: "DECISION_TEST_KEY" },
+      withCredentials: true,
+      rejectConnectionEdit: true,
+    });
+    t.keys.set("DECISION_TEST_KEY", "existing-key");
+    const [connection] = t.data.connections;
+    const response = await t.post({
+      connection: {
+        id: connection.id,
+        revision: connection.revision,
+        kind: "save",
+        baseUrl: "https://example.invalid/new",
+        model: connection.model,
+        apiKey: "new-key",
+      },
+    });
+    expect(response.status).toBe(409);
+    expect(t.keys).toEqual(new Map([["DECISION_TEST_KEY", "existing-key"]]));
+    expect(t.providerEntry!.options.config).toEqual({ apiKeyEnv: "DECISION_TEST_KEY" });
+  });
+
+  it("keeps key management read-only without a host credentials service", async () => {
+    const t = await setup({ connectionConfig: { apiKeyEnv: "DECISION_TEST_KEY" } });
+    const [connection] = t.data.connections;
+    expect(connection.key).toMatchObject({ available: false, writable: false });
+    const change = {
+      id: connection.id,
+      revision: connection.revision,
+      kind: "save",
+      baseUrl: connection.baseUrl,
+      model: "new-model",
+    };
+    expect((await t.post({ connection: { ...change, apiKey: "ignored-secret" } })).status).toBe(
+      403,
+    );
+    expect((await t.post({ connection: change })).status).toBe(200);
+    expect(t.providerEntry!.options.config).toMatchObject({ model: "new-model" });
+  });
   it("serves the same accumulated statistics after the plugin fiber is recreated", async () => {
     ctx = new Context();
     let fetch: (request: Request) => Promise<Response>;

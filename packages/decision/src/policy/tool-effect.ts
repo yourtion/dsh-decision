@@ -7,7 +7,7 @@ export type ToolEffect = (typeof TOOL_EFFECTS)[number];
 
 export const INAPPLICABLE_RISKS: Readonly<Record<ToolEffect, readonly GuardrailRisk[]>> = {
   readonly: ["destructive", "externalSideEffect", "privilegeEscalation"],
-  "local-write": ["externalSideEffect", "privilegeEscalation"],
+  "local-write": ["externalSideEffect"],
   internal: [], // Internal calls skip preparation and provider evaluation in the host.
   execute: [],
 };

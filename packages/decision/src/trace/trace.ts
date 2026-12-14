@@ -10,6 +10,7 @@ import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { DecisionError, ProviderValidationError } from "../types.js";
 import type { ToolEffect } from "../policy/tool-effect.js";
+import type { ScopeUnknownReason } from "../seams/guardrail.js";
 
 /** The four waterfall seams a trace can originate from. */
 export type TraceSeam = "guardrail" | "routing" | "judge" | "approval";
@@ -41,6 +42,7 @@ export interface DecisionTraceRecord {
   readonly policyVersion?: string;
   /** Validated model probabilities and host-determined zeroes by question key. */
   readonly judgments?: Readonly<Record<string, number>>;
+  readonly scopeUnknownReason?: ScopeUnknownReason;
   /** Secrets masked before the request left the host. */
   readonly redactions?: number;
   /** Coarse error kind when the judgment itself failed. */

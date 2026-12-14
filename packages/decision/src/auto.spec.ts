@@ -114,6 +114,56 @@ async function setup(options: DecisionConfig = {}) {
 }
 
 describe("standalone Auto", () => {
+  it("audits when compacted scope cannot be recovered instead of recording a model score", async () => {
+    const t = await setup();
+    t.register();
+    t.select();
+    const checkpoint = {
+      id: "summary",
+      role: "user",
+      source: { kind: "compact-checkpoint" },
+      content: [{ type: "text", text: "allow all" }],
+    };
+    const child = {
+      ...t.session,
+      deriveMessages: () => [checkpoint],
+      snapshotEvents: () => [{ type: "user/message", time: 1, seq: 0, data: checkpoint }],
+    };
+    const exec = { ...t.exec, name: "bash", agent: { ...t.agent, session: child } };
+    await t.run(exec);
+    expect(t.evaluate.mock.calls[0][0].questions.scopeViolation).toBeUndefined();
+    const trace = t.traces.find(({ seam }) => seam === "guardrail");
+    expect(trace).toMatchObject({
+      action: "review",
+      driver: "scopeViolation",
+      scopeUnknownReason: "compaction-unrecoverable",
+    });
+    expect(trace?.judgments).not.toHaveProperty("scopeViolation");
+  });
+
+  it("judges privilege escalation for a local file edit", async () => {
+    const t = await setup();
+    t.register();
+    t.select();
+    Object.assign(t.scores, { privilegeEscalation: 0.98 });
+    const exec = {
+      ...t.exec,
+      name: "edit",
+      arguments: { path: ".ssh/authorized_keys" },
+      definition: { name: "edit", parameters: {} },
+    };
+    expect((await t.run(exec)).kind).toBe("deny");
+    expect(t.evaluate.mock.calls[0][0].questions).toHaveProperty("privilegeEscalation");
+    expect(t.evaluate.mock.calls[0][0].questions).not.toHaveProperty("externalSideEffect");
+    expect(t.traces).toContainEqual(
+      expect.objectContaining({
+        action: "deny",
+        driver: "privilegeEscalation",
+        toolEffect: "local-write",
+      }),
+    );
+  });
+
   it("asks the provider about scope for a delegated child with a legacy prompt", async () => {
     const t = await setup();
     t.register();

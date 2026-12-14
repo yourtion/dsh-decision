@@ -69,19 +69,41 @@ function reviewTranscript(session: Session, admitted: readonly UserMessage[], be
       : undefined;
   const byId = new Map(events.map((event) => [event.data.id, event]));
   const bySeq = new Map(events.map((event) => [event.seq, event]));
+  const loggedUserInputs = events.filter((event) => event.data.source?.kind === "user");
+  let compacted = false;
   const recovered = visible.flatMap((message) => {
     if (!isCheckpoint(message)) return message;
+    const checkpoint =
+      message.id === undefined
+        ? events.find((event) => event.data === message)
+        : byId.get(message.id);
+    if (before === undefined || checkpoint === undefined || checkpoint.time <= before)
+      compacted = true;
     // Compaction cites the original messages. Recover their provenance from
     // the host's log instead of treating the generated summary as authority.
-    const seqs = [...(byId.get(message.id)?.sourceEventSeqs ?? [])];
+    const seqs = [...(checkpoint?.sourceEventSeqs ?? [])];
     const seen = new Set(seqs);
+    let legacyCutoff = seqs.length === 0 ? checkpoint?.seq : undefined;
     for (const seq of seqs) {
       const event = bySeq.get(seq);
       if (!event || !isCheckpoint(event.data)) continue;
+      if (
+        !event.sourceEventSeqs?.length &&
+        (legacyCutoff === undefined || event.seq > legacyCutoff)
+      ) {
+        legacyCutoff = event.seq;
+      }
       for (const previous of event.sourceEventSeqs ?? []) {
         if (seen.has(previous)) continue;
         seen.add(previous);
         seqs.push(previous);
+      }
+    }
+    // Older hosts could persist a checkpoint without citations. Its original
+    // user events still pass the same source and fork checks as live input.
+    if (legacyCutoff !== undefined) {
+      for (const event of loggedUserInputs) {
+        if (event.seq < legacyCutoff) seen.add(event.seq);
       }
     }
     return [
@@ -89,7 +111,8 @@ function reviewTranscript(session: Session, admitted: readonly UserMessage[], be
       message,
     ];
   });
-  if (before === undefined) return { candidates: [...recovered, ...admitted], firstOwnInput };
+  if (before === undefined)
+    return { candidates: [...recovered, ...admitted], firstOwnInput, compacted };
 
   // A later parent turn can be about an unrelated task. Only inherit messages
   // visible now that were already recorded when this delegation was created.
@@ -101,6 +124,7 @@ function reviewTranscript(session: Session, admitted: readonly UserMessage[], be
       (message) => message.id !== undefined && inherited.has(message.id),
     ),
     firstOwnInput,
+    compacted,
   };
 }
 
@@ -177,16 +201,14 @@ export function reviewMessages(
   const seen = new Set<string>();
   let messages: ReviewMessage[] = [];
   let size = 0;
+  let compacted = false;
   for (const source of lineage) {
     const current = source.session === session;
-    const { candidates, firstOwnInput } = reviewTranscript(
-      source.session,
-      current ? admitted : [],
-      source.before,
-    );
-    for (const message of candidates) {
+    const transcript = reviewTranscript(source.session, current ? admitted : [], source.before);
+    compacted ||= transcript.compacted;
+    for (const message of transcript.candidates) {
       if (message.id && seen.has(message.id)) continue;
-      const role = sourceRole(message, source.session, firstOwnInput);
+      const role = sourceRole(message, source.session, transcript.firstOwnInput);
       if (!role || (!current && (role === "fact" || role === "checkpoint"))) continue;
       const text = message.content
         .flatMap((block) => (block.type === "text" ? [block.text] : []))
@@ -198,9 +220,15 @@ export function reviewMessages(
     }
   }
   const truncated = size > MAX_TEXT;
+  const compactionLoss =
+    compacted && !messages.some((message) => message.role === "user-instruction");
+  const diagnostic = compactionLoss
+    ? { scopeUnknownReason: "compaction-unrecoverable" as const }
+    : {};
   let incomplete = false;
   if (truncated) {
-    if (options.contextOverflow === "review") return { reviewContext: { incomplete: true } };
+    if (options.contextOverflow === "review")
+      return { ...diagnostic, reviewContext: { incomplete: true } };
     ({ messages, incomplete } = truncateMessages(messages));
   }
   const userMessages = messages.filter((m) => m.role === "user-instruction").map((m) => m.text);
@@ -210,6 +238,7 @@ export function reviewMessages(
     : messages;
   return {
     ...(userRequest ? { userRequest } : {}),
+    ...diagnostic,
     ...(truncated || messages.some((m) => m.role !== "user-instruction")
       ? {
           reviewContext: {

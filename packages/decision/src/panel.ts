@@ -4,6 +4,7 @@ import type { Context } from "@deepseek-ai/cordis";
 import { resolveConfig, type Config, type ResolvedConfig } from "./config.js";
 import type { DecisionRuntime } from "./service.js";
 import type { DecisionTraceRecord } from "./trace/trace.js";
+import { createProviderPanel, type PanelConnection } from "./provider-panel.js";
 
 type Sample = Pick<DecisionTraceRecord, "action" | "durationMs">;
 const rate = (n: number, total: number) => (total ? Math.round((1000 * n) / total) / 10 : null);
@@ -93,6 +94,7 @@ export type PanelData = {
   writable: boolean;
   config: PanelConfig;
   providers: ReturnType<DecisionRuntime["availableProviders"]>;
+  connections: PanelConnection[];
   stats: ReturnType<ReviewStats["snapshot"]>;
   autoAvailable: boolean;
 };
@@ -134,6 +136,8 @@ export function installPanel(
   const entry: Entry | undefined = Reflect.get(ctx.fiber, "entry");
   const original = structuredClone(entry?.options.config ?? {});
   const revision = randomUUID();
+  const connections = createProviderPanel();
+  let saving = false;
   ctx.inject(["connection"], (host) => {
     const connection: Connection = host.get("connection");
     // Exact connection routes are authenticated and owner-only in dsh 0.3.
@@ -161,6 +165,7 @@ export function installPanel(
                 writable: !!editor && !!entry,
                 config: fields(spec),
                 providers,
+                connections: await connections.read(host),
                 stats: stats.snapshot(),
                 autoAvailable,
               } satisfies PanelData);
@@ -170,7 +175,21 @@ export function installPanel(
               request.headers.get("x-decision-revision") !== revision
             )
               return json({ error: "配置已更新，请刷新后重试。" }, 409);
-            const v = (await request.json().catch(() => null)) as PanelConfig | null;
+            const body = await request.json().catch(() => null);
+            if (body && typeof body === "object" && Object.hasOwn(body, "connection")) {
+              if (saving) return json({ error: "正在保存，请稍后重试。" }, 409);
+              saving = true;
+              try {
+                return await connections.write(host, body.connection, (id) =>
+                  runtime.availableProviders().some((provider) => provider.id === id),
+                );
+              } catch {
+                return json({ error: "无法更新宿主连接或密钥。请刷新后核对状态。" }, 409);
+              } finally {
+                saving = false;
+              }
+            }
+            const v = body as PanelConfig | null;
             if (
               !v ||
               !providers.some((p) => p.binary && p.id === v.provider) ||
@@ -188,6 +207,8 @@ export function installPanel(
                 { error: "Auto 不可用，请确认权限服务已加载并关闭其他 Auto 插件。" },
                 409,
               );
+            if (saving) return json({ error: "正在保存，请稍后重试。" }, 409);
+            saving = true;
             try {
               await editor.edit(entry, (current) => {
                 if (!isDeepStrictEqual(current, original)) throw new Error("stale config");
@@ -199,6 +220,8 @@ export function installPanel(
                 { error: "保存失败，请刷新并检查 Profile 覆盖项、工具过滤及风险配置。" },
                 409,
               );
+            } finally {
+              saving = false;
             }
           },
         }),

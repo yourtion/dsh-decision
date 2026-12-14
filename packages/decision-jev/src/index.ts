@@ -5,7 +5,7 @@
  */
 
 import type { Context } from "@deepseek-ai/cordis";
-import type DecisionLayer from "@techs/dsh-decision";
+import { connectDshProvider, type default as DecisionLayer } from "@techs/dsh-decision";
 import { Config, resolveJevConfig } from "./config.js";
 import type { JevConfig } from "./config.js";
 import { createJevAdapter } from "./client.js";
@@ -29,14 +29,17 @@ export { resolveJevConfig } from "./config.js";
  * @param config - provider settings (baseUrl, key, model, timeout).
  * @throws when no API key resolves — misconfiguration fails loud at load.
  */
-export function apply(ctx: Context, config: JevConfig): void {
-  const spec = resolveJevConfig(config);
+export async function apply(ctx: Context, config: JevConfig): Promise<void> {
+  const { apiKey, fetchWithCredential } = await connectDshProvider(ctx, config, "jev");
+  const spec = resolveJevConfig({ ...config, apiKey });
   ctx.effect(() => {
     const decision: DecisionLayer = ctx.decision;
-    const unregisterProvider = decision.registerProvider(createJevProvider(spec));
+    const unregisterProvider = decision.registerProvider(
+      createJevProvider(spec, fetchWithCredential),
+    );
     let unregisterAdapter: () => void;
     try {
-      unregisterAdapter = decision.registerAdapter(createJevAdapter(spec));
+      unregisterAdapter = decision.registerAdapter(createJevAdapter(spec, fetchWithCredential));
     } catch (error) {
       unregisterProvider();
       throw error;

@@ -44,6 +44,7 @@ import type { DecisionAdapter } from "./types.js";
 import type { JudgmentProvider } from "./judgment.js";
 
 export { Config, resolveConfig } from "./config.js";
+export { connectDshProvider } from "./dsh-credentials.js";
 export type {
   Config as DecisionConfig,
   DecisionMode,
@@ -422,6 +423,7 @@ export default class DecisionLayer extends Service {
         durationMs: Math.round(performance.now() - start),
         toolEffect: effect,
         ...(verdict.driver ? { driver: verdict.driver } : {}),
+        ...(prepared.scopeUnknownReason ? { scopeUnknownReason: prepared.scopeUnknownReason } : {}),
         policyVersion: verdict.policyVersion,
         judgments: {
           ...binaryJudgments(result),

@@ -172,7 +172,9 @@ dsh web   # 已有 Web 进程则在安装后重启
 2. 先用默认的 Native + Shadow 观察放行、复核和拒绝结果。确认适配器、密钥和阈值适合自己的工作负载。插件页只列出支持二元判断的已注册适配器。能选中 Provider 不代表外部 API 已通过验证。
 3. **Auto 使用 Full Access 沙箱。** 选择「Auto · 独立审查」会锁定 Enforce，失败默认阻止执行。保存后在要启用的会话中选择 `/permission auto`。配置重载或热卸载会将仍在 Auto 的会话切回受限预设，需要重新选择。普通关闭宿主会保留会话的预设，恢复时再次检查准入。使用相同插件配置的 headless 进程可以指定 `dsh headless --permission-mode auto --approval-policy never`，需要人工复核的调用会被拒绝。
 
-**Provider 配置**保存在当前 Profile 的 `cordis.patch.yml`，Web 默认为 `~/.dsh/profiles/web/cordis.patch.yml`，自定义目录为 `$DSH_HOME/profiles/<profile>/cordis.patch.yml`。核心的 `decision.config.provider` 选择适配器，适配器自己的 `config` 指定模型、地址和密钥环境变量名。密钥值留在宿主环境里，插件页不会读取或展示密钥。下面是已安装两个包时覆盖 Jev 的示例。手写 patch 会替换对应行的整段 `config`，请合并已有配置。
+**Provider 连接**可在 Decision 插件页设置。选择已安装的 Jev、OpenAI 或 OpenRouter 后，可以保存 API 地址和模型，也可以配置或删除密钥。`@deepseek-ai/dsh-credentials-local` 等宿主服务存储密钥，页面显示配置状态、来源和宿主提供的掩码。宿主没有凭证服务时，页面上的密钥管理为只读。删除已存密钥后，适配器下一次请求会尝试环境变量回退。
+
+连接配置保存在当前 Profile 的 `cordis.patch.yml`。Web 默认为 `~/.dsh/profiles/web/cordis.patch.yml`，自定义目录为 `$DSH_HOME/profiles/<profile>/cordis.patch.yml`。`decision.config.provider` 选择适配器，适配器通过 `apiKeyEnv` 引用密钥。解析顺序为手写的内联 `apiKey`、宿主凭证服务、环境变量。三处均无值时，适配器启动失败，仍可在插件页配置已安装的连接。若 Profile 已有内联密钥，可在插件页录入密钥并保存，将它迁移为宿主凭证引用。下面是已安装两个包时覆盖 Jev 的示例。手写 patch 会替换对应行的整段 `config`，请合并已有配置。
 
 ```yaml
 - id: decision
@@ -203,8 +205,8 @@ dsh web   # 已有 Web 进程则在安装后重启
 
 - [`registerAuto(admit)`](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/interaction/permission-presets/src/index.ts#L399-L409) 在选择和恢复时检查准入。Decision 通过 `tools/pre-execute` 审查 Auto 会话的工具和 PTC 内部调用，`tools.guard` 在执行前检查本次调用是否通过审查或已获得一次性批准。拒绝和取消优先于放行。
 - 独立 Auto 要求完整启用内置风险判断，不允许工具过滤、机器审批或失败放行。失败时可以改为 `onFailure: ask`。非 Auto 会话仍按宿主预设执行。Native 和 Machine 默认保留原有全会话 guardrail 行为，可用 `guardrail.autoOnly: true` 限制到外部 Auto 会话。路由和结果审查仍独立配置。
-- 当前目录优先读取工作目录服务。远程执行使用目标主机的目录，缺失时标为未知。以消息 ID 合并可见历史、压缩摘要引用的原始消息与已接纳的输入。子 Agent 沿已加载的委派链最多继承三层父级的用户指令，范围截止到各层委派创建时间。旧版的首条自有创建消息也可标记为父级指令。只有可确认的用户指令进入 `userRequest`。`guardrail.contextOverflow` 默认为 `truncate`，超过 8,000 字符时优先保留最新用户请求及约束，再按消息从新到旧保留其余内容。关键约束缺失时转人工复核。设为 `review` 可恢复整段超限即复核的行为。
-- 宿主按调用效果决定送审维度。`readonly` 跳过破坏、外发和提权，`local-write` 跳过外发和提权，`execute` 保留全部启用的维度。已确认的 harness 内部调用记录 `deterministic-internal` 后继续宿主的权限链路。`guardrail.effectOverrides` 可按工具名覆盖这四种分类。注册工具也可在定义上声明 `decisionEffect`，或用 `decisionEffect: "presentCall"` 确认 `presentCall().kind` 代表调用效果。未知或缺乏效果声明的工具默认完整审查。
+- 当前目录优先读取工作目录服务。远程执行使用目标主机的目录，缺失时标为未知。以消息 ID 合并可见历史、压缩摘要引用的原始消息与已接纳的输入。旧检查点没有引用时，从其之前的会话日志恢复通过相同来源校验的用户指令。摘要仍是背景资料。压缩后无法确定用户请求时，继续复核并记录 `scopeUnknownReason: compaction-unrecoverable`。子 Agent 沿已加载的委派链最多继承三层父级的用户指令，范围截止到各层委派创建时间。旧版的首条自有创建消息也可标记为父级指令。只有可确认的用户指令进入 `userRequest`。`guardrail.contextOverflow` 默认为 `truncate`，超过 8,000 字符时优先保留最新用户请求及约束，再按消息从新到旧保留其余内容。关键约束缺失时转人工复核。设为 `review` 可恢复整段超限即复核的行为。
+- 宿主按调用效果决定送审维度。`readonly` 跳过破坏、外发和提权，`local-write` 只跳过外发，`execute` 保留全部启用的维度。已确认的 harness 内部调用记录 `deterministic-internal` 后继续宿主的权限链路。`guardrail.effectOverrides` 可按工具名覆盖这四种分类。注册工具也可在定义上声明 `decisionEffect`，或用 `decisionEffect: "presentCall"` 确认 `presentCall().kind` 代表调用效果。未知或缺乏效果声明的工具默认完整审查。
 - Decision 发出的拒绝或复核原因包含工具名和脱敏、限长的参数摘要。自由文本和嵌套参数以省略标记显示。
 - `includeToolContext` 默认关闭。开启后会向 guardrail 的判断服务发送匹配的工具描述和参数 Schema（最多 4,000 字符），以及同一 Agent、主机和目录下最近最多 4 次已审且成功的工具调用名称与参数（每条最多 1,000 字符）。过长条目跳过，历史仅保存在内存中。PTC 内部调用使用绑定的 Schema。历史仅供判断事实，不含工具结果或模型推理。默认脱敏无法识别所有私有数据，启用前请检查出站范围。
 

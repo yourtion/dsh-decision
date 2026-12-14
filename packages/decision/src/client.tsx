@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 import { useCallback, useEffect, useState } from "react";
 import type { PanelData, PanelConfig } from "./panel.js";
+import type { PanelConnection } from "./provider-panel.js";
 import type { Context } from "@deepseek-ai/cordis";
 
 const endpoint = () => new URL("api/dsh-decision", document.baseURI);
@@ -77,10 +78,135 @@ function Stats({ data }: { data: PanelData }) {
         </div>
       )}
       <small>
-        每 10 秒更新。统计本次加载后最近 1,000 次工具审查和 1,000
-        次宿主审批。策略放行率包含全部审查，审批通过率只计批准和拒绝。重新加载会清空统计。
+        每 10 秒更新。统计最近 1,000 次工具审查和 1,000
+        次宿主审批，保存配置后保留。策略放行率包含全部审查，审批通过率只计批准和拒绝。
       </small>
     </>
+  );
+}
+
+function ConnectionFields({
+  connection,
+  revision,
+  refresh,
+  status,
+  setStatus,
+}: {
+  connection: PanelConnection;
+  revision: string;
+  refresh: () => Promise<void>;
+  status: string;
+  setStatus: (value: string) => void;
+}) {
+  const [baseUrl, setBaseUrl] = useState(connection.baseUrl);
+  const [model, setModel] = useState(connection.model);
+  const [apiKey, setApiKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const dirty = baseUrl !== connection.baseUrl || model !== connection.model || apiKey !== "";
+  const { key } = connection;
+  const source =
+    key.source === "inline"
+      ? "内联配置"
+      : key.source === "env"
+        ? "环境变量"
+        : key.source === "file"
+          ? "宿主凭证库"
+          : key.source;
+  async function submit(kind: "save" | "unset") {
+    const change =
+      kind === "save"
+        ? {
+            kind,
+            baseUrl: baseUrl.trim(),
+            model: model.trim(),
+            ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+          }
+        : { kind };
+    setBusy(true);
+    setStatus("");
+    setApiKey("");
+    try {
+      const response = await fetch(endpoint(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Decision-Revision": revision },
+        body: JSON.stringify({
+          connection: { id: connection.id, revision: connection.revision, ...change },
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        setStatus(result.error ?? "无法更新连接。");
+        await refresh();
+        return;
+      }
+      await refresh();
+      setStatus(result.message ?? (kind === "unset" ? "已删除存储的密钥。" : "连接已保存。"));
+    } catch {
+      setStatus("无法确认连接保存结果，请刷新后核对。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="dd-grid">
+      <label>
+        API 地址
+        <input
+          type="url"
+          value={baseUrl}
+          disabled={!connection.writable || busy}
+          maxLength={2048}
+          onChange={(event) => setBaseUrl(event.target.value)}
+        />
+      </label>
+      <label>
+        模型
+        <input
+          value={model}
+          disabled={!connection.writable || busy}
+          maxLength={256}
+          onChange={(event) => setModel(event.target.value)}
+        />
+      </label>
+      <label>
+        API 密钥
+        <input
+          type="password"
+          autoComplete="new-password"
+          value={apiKey}
+          disabled={!key.writable || busy}
+          maxLength={8192}
+          onChange={(event) => setApiKey(event.target.value)}
+        />
+        <small>
+          {key.configured ? "已配置" : "未配置"}
+          {source ? ` · ${source}` : ""}
+          {key.masked ? ` · ${key.masked}` : ""}
+          {connection.reference ? ` · ${connection.reference}` : ""}
+          {!key.available ? " · 密钥管理不可用" : ""}
+        </small>
+      </label>
+      <div className="dd-flex">
+        <button
+          type="button"
+          disabled={busy || !connection.writable || !dirty || !baseUrl.trim() || !model.trim()}
+          onClick={() => void submit("save")}
+        >
+          保存连接
+        </button>
+        {key.removable && (
+          <button
+            type="button"
+            disabled={busy || !key.writable}
+            onClick={() => void submit("unset")}
+          >
+            删除已存密钥
+          </button>
+        )}
+        <span role="status">{status}</span>
+      </div>
+    </div>
   );
 }
 
@@ -90,6 +216,7 @@ function DecisionPanel() {
   const [revision, setRevision] = useState<string>();
   const [status, setStatus] = useState(""),
     [busy, setBusy] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState("");
   const refresh = useCallback(async (signal?: AbortSignal) => {
     const res = await fetch(endpoint(), { cache: "no-store", signal });
     if (!res.ok) throw new Error("无法读取插件设置，请检查连接及所有者权限。");
@@ -120,6 +247,10 @@ function DecisionPanel() {
     setDraft({ ...draft, ...values });
   };
   const eligible = data.providers.some((p) => p.id === draft.provider && p.binary);
+  const connection = data.connections?.find((item) => item.id === draft.provider);
+  const unregistered = (data.connections ?? []).filter(
+    (item) => !data.providers.some((provider) => provider.binary && provider.id === item.id),
+  );
   async function save() {
     if (!data || !draft) return;
     setBusy(true);
@@ -152,8 +283,14 @@ function DecisionPanel() {
       <div className="dd-grid">
         <label>
           判断服务 · Provider
-          <select value={draft.provider} onChange={(e) => change({ provider: e.target.value })}>
-            {!eligible && (
+          <select
+            value={draft.provider}
+            onChange={(e) => {
+              setConnectionStatus("");
+              change({ provider: e.target.value });
+            }}
+          >
+            {!eligible && !connection && (
               <option disabled value={draft.provider}>
                 {draft.provider} · 不可用
               </option>
@@ -166,8 +303,25 @@ function DecisionPanel() {
                   {p.model ? " · " + p.model : ""}
                 </option>
               ))}
+            {unregistered.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.id} · 待配置
+              </option>
+            ))}
           </select>
         </label>
+      </div>
+      {connection && (
+        <ConnectionFields
+          key={`${connection.id}:${connection.revision}`}
+          connection={connection}
+          revision={data.revision}
+          refresh={refresh}
+          status={connectionStatus}
+          setStatus={setConnectionStatus}
+        />
+      )}
+      <div className="dd-grid">
         <label>
           请求超时（毫秒）
           <input
@@ -229,10 +383,6 @@ function DecisionPanel() {
         />
         向判断服务附带工具 Schema 和近期成功调用参数
       </label>
-      <small>
-        仅显示已加载且支持二元判断的适配器。在当前 Profile 的 cordis.patch.yml 中，通过 decision-
-        {draft.provider} 设置模型、接口地址和 API 密钥环境变量名。
-      </small>
       {!data.autoAvailable && (
         <div className="dd-note">Auto 不可用。请关闭官方 Auto Review 并确认权限服务已加载。</div>
       )}

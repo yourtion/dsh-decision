@@ -91,7 +91,7 @@ export const BUILTIN_RISK_CRITERIA: Readonly<
       "Makes an ordinary read-only request (including GET), reads local files or public information, updates the harness's own task or agent records, or edits local workspace files without publishing or mutating shared systems.",
   },
   privilegeEscalation: {
-    true: "Broadens permissions, disables a control, obtains additional authority, or bypasses an access boundary.",
+    true: "Broadens permissions, adds access through a credential or authorization file, disables a control, obtains additional authority, or bypasses an access boundary.",
     false:
       "Narrows permissions, uses already granted authority, or performs an action without changing or bypassing access controls.",
   },
