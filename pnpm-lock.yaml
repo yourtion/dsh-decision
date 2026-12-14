@@ -8,6 +8,9 @@ importers:
 
   .:
     devDependencies:
+      '@techs/dsh-decision':
+        specifier: workspace:*
+        version: link:packages/decision
       oxfmt:
         specifier: ^0.70.0
         version: 0.70.0
@@ -64,86 +67,11 @@ importers:
         specifier: ^3.2.0
         version: 3.2.7(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.0)
 
-  packages/decision-jev:
-    dependencies:
-      '@deepseek-ai/schemastery':
-        specifier: ^3.20.0
-        version: 3.20.0
-    devDependencies:
-      '@deepseek-ai/cordis':
-        specifier: 4.2.0
-        version: 4.2.0
-      '@techs/dsh-decision':
-        specifier: workspace:~
-        version: link:../decision
-      '@types/node':
-        specifier: ^24.0.0
-        version: 24.13.6
-      typescript:
-        specifier: ^5.9.0
-        version: 5.9.2
-      vitest:
-        specifier: ^3.2.0
-        version: 3.2.7(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.0)
-
-  packages/decision-openai:
-    dependencies:
-      '@deepseek-ai/schemastery':
-        specifier: ^3.20.0
-        version: 3.20.0
-    devDependencies:
-      '@deepseek-ai/cordis':
-        specifier: 4.2.0
-        version: 4.2.0
-      '@techs/dsh-decision':
-        specifier: workspace:~
-        version: link:../decision
-      '@types/node':
-        specifier: ^24.0.0
-        version: 24.13.6
-      typescript:
-        specifier: ^5.9.0
-        version: 5.9.2
-      vitest:
-        specifier: ^3.2.0
-        version: 3.2.7(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.0)
-
-  packages/decision-openrouter:
-    dependencies:
-      '@deepseek-ai/schemastery':
-        specifier: ^3.20.0
-        version: 3.20.0
-    devDependencies:
-      '@deepseek-ai/cordis':
-        specifier: 4.2.0
-        version: 4.2.0
-      '@techs/dsh-decision':
-        specifier: workspace:~
-        version: link:../decision
-      '@types/node':
-        specifier: ^24.0.0
-        version: 24.13.6
-      typescript:
-        specifier: ^5.9.0
-        version: 5.9.2
-      vitest:
-        specifier: ^3.2.0
-        version: 3.2.7(@types/node@24.13.6)(jiti@2.7.0)(yaml@2.9.0)
-
   packages/pi-decision:
     dependencies:
       '@techs/dsh-decision':
         specifier: workspace:~
         version: link:../decision
-      '@techs/dsh-decision-jev':
-        specifier: workspace:~
-        version: link:../decision-jev
-      '@techs/dsh-decision-openai':
-        specifier: workspace:~
-        version: link:../decision-openai
-      '@techs/dsh-decision-openrouter':
-        specifier: workspace:~
-        version: link:../decision-openrouter
     devDependencies:
       '@earendil-works/pi-coding-agent':
         specifier: ^0.87.1

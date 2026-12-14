@@ -4,12 +4,12 @@ import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import {
+  createDefaultProtocolRegistry,
   defaultRiskDefinitions,
   evaluateGuardrailPolicy,
   resolveGuardrailRisks,
+  resolveProviderProfile,
 } from "@techs/dsh-decision/kernel";
-import { createJevProvider } from "@techs/dsh-decision-jev/provider";
-import { resolveJevConfig } from "@techs/dsh-decision-jev/spec";
 import {
   assertCompatible,
   evaluationMetadata,
@@ -39,33 +39,49 @@ if (!Number.isInteger(repeats) || repeats < 1 || repeats > 20)
   throw new Error("--repeat must be an integer from 1 to 20");
 const delayMs = Number(process.env.EVAL_DELAY_MS ?? 400);
 if (!Number.isFinite(delayMs) || delayMs < 0) throw new Error("EVAL_DELAY_MS must be nonnegative");
-const timeoutMs = Number(process.env.JEV_TIMEOUT_MS ?? 0);
+const timeoutMs = Number(process.env.EVAL_TIMEOUT_MS ?? process.env.JEV_TIMEOUT_MS ?? 0);
 if (!Number.isFinite(timeoutMs) || timeoutMs < 0)
-  throw new Error("JEV_TIMEOUT_MS must be nonnegative");
+  throw new Error("EVAL_TIMEOUT_MS must be nonnegative");
 const risks = process.env.EVAL_RISKS
   ? resolveGuardrailRisks(JSON.parse(process.env.EVAL_RISKS)).risks
   : defaultRiskDefinitions();
 const riskKeys = risks.map((risk) => risk.key);
 
-/** Resolve the provider; JEV_BASE_URL/JEV_MODEL override endpoint and model. */
+/** Resolve the provider from CLI flags / env; supports built-in presets and custom protocol endpoints. */
 function providerSpec() {
-  // The official endpoint can answer slower than the client's 8s default.
-  const requestTimeout = timeoutMs > 0 ? { timeoutMs } : {};
-  const override = {
-    ...(process.env.JEV_MODEL ? { model: process.env.JEV_MODEL } : {}),
-    ...(process.env.JEV_BASE_URL ? { baseUrl: process.env.JEV_BASE_URL } : {}),
-  };
-  if (process.env.AI_GATEWAY_API_KEY)
-    return resolveJevConfig({
-      apiKey: process.env.AI_GATEWAY_API_KEY,
-      baseUrl: "https://ai-gateway.vercel.sh/typesafe",
-      model: "typesafe-ai/jev",
-      ...override,
-      ...requestTimeout,
-    });
-  if (process.env.JEV_API_KEY)
-    return resolveJevConfig({ apiKey: process.env.JEV_API_KEY, ...override, ...requestTimeout });
-  throw new Error("set AI_GATEWAY_API_KEY or JEV_API_KEY for a live run");
+  const providerId =
+    option("--provider") ??
+    process.env.EVAL_PROVIDER ??
+    (process.env.AI_GATEWAY_API_KEY
+      ? "vercel-jev"
+      : process.env.JEV_API_KEY
+        ? "typesafe-jev"
+        : process.env.OPENAI_API_KEY
+          ? "openai"
+          : process.env.OPENROUTER_API_KEY
+            ? "openrouter"
+            : undefined);
+  if (!providerId) {
+    throw new Error(
+      "set EVAL_PROVIDER (or AI_GATEWAY_API_KEY / JEV_API_KEY / OPENAI_API_KEY / OPENROUTER_API_KEY) for a live run",
+    );
+  }
+  const protocol = option("--protocol") ?? process.env.EVAL_PROTOCOL;
+  const baseUrl = option("--base-url") ?? process.env.EVAL_BASE_URL ?? process.env.JEV_BASE_URL;
+  const model = option("--model") ?? process.env.EVAL_MODEL ?? process.env.JEV_MODEL;
+  const apiKey = process.env.EVAL_API_KEY;
+  return resolveProviderProfile(
+    providerId,
+    {
+      ...(providerId === "custom" ? {} : { preset: providerId }),
+      ...(protocol ? { protocol } : {}),
+      ...(baseUrl ? { baseUrl } : {}),
+      ...(model ? { model } : {}),
+      ...(apiKey ? { apiKey } : {}),
+      ...(timeoutMs > 0 ? { timeoutMs } : {}),
+    },
+    { env: process.env, requireApiKey: true, requireModel: true },
+  );
 }
 
 async function withRetries(action, attempts = 4) {
@@ -196,7 +212,7 @@ if (replayPath) {
   const issues = assertCompatible(stored, metadata, allowIncompatible);
   if (issues.length) console.warn(`EXPLORATORY incompatible replay: ${issues.join("; ")}`);
 } else {
-  const provider = createJevProvider(spec);
+  const provider = createDefaultProtocolRegistry().createProvider(spec);
   const rows = [];
   const stamp = new Date().toISOString().replaceAll(":", "-").replaceAll(".", "-");
   const output = option("--out") ?? join(here, `results-${stamp}.json`);

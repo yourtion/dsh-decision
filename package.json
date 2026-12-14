@@ -5,13 +5,16 @@
   "scripts": {
     "build": "pnpm -r run build",
     "typecheck": "pnpm run build && pnpm -r run typecheck",
-    "test": "pnpm -r run test",
+    "test": "pnpm -r run test && node --test eval/eval-core.test.mjs eval/calibrate.test.mjs eval/compare-thresholds.test.mjs eval/diagnostics.test.mjs",
     "lint": "oxlint packages/*/src profile",
     "fmt": "oxfmt --check packages profile docs README*.md",
     "fmt:fix": "oxfmt packages profile docs README*.md",
-    "eval": "pnpm --filter @techs/dsh-decision-jev run eval"
+    "eval": "node eval/run-eval.mjs",
+    "eval:replay": "node eval/run-eval.mjs --replay",
+    "eval:analyze": "node eval/analyze.mjs"
   },
   "devDependencies": {
+    "@techs/dsh-decision": "workspace:*",
     "oxfmt": "^0.70.0",
     "oxlint": "^1.85.0"
   },

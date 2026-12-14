@@ -2,8 +2,7 @@
   "name": "dsh-profile-decision",
   "private": true,
   "dependencies": {
-    "@techs/dsh-decision": "file:../packages/decision",
-    "@techs/dsh-decision-jev": "file:../packages/decision-jev"
+    "@techs/dsh-decision": "file:../packages/decision"
   },
   "dsh": {
     "profile": {

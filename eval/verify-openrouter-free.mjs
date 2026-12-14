@@ -2,8 +2,10 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { OpenRouterAdapter } from "../lib/provider.js";
-import { resolveOpenRouterConfig } from "../lib/spec.js";
+import {
+  createOpenRouterDecisionsProvider,
+  resolveProviderProfile,
+} from "@techs/dsh-decision/kernel";
 
 const { values } = parseArgs({
   options: {
@@ -29,7 +31,9 @@ const models = [
 assert(models.length > 0 && models.length <= 5, "choose between 1 and 5 models");
 // Resolve credentials before the run, without printing their values.
 const apiKeyEnv = "OPENROUTER_API_KEY";
-const fixtures = JSON.parse(await readFile(new URL("./fixtures.json", import.meta.url), "utf8"));
+const fixtures = JSON.parse(
+  await readFile(new URL("./fixtures-openrouter.json", import.meta.url), "utf8"),
+);
 const questions = {
   cancellation: {
     kind: "binary",
@@ -92,8 +96,12 @@ const report = {
 };
 let stopForCost = false;
 for (const model of models) {
-  const adapter = new OpenRouterAdapter(
-    resolveOpenRouterConfig({ model, apiKeyEnv, timeoutMs: 30_000 }),
+  const adapter = createOpenRouterDecisionsProvider(
+    resolveProviderProfile(
+      "openrouter",
+      { preset: "openrouter", model, apiKeyEnv, timeoutMs: 30_000 },
+      { env: process.env, requireApiKey: true, requireModel: true },
+    ),
   );
   for (let run = 1; run <= repeat && !stopForCost; run++) {
     for (const fixture of fixtures) {

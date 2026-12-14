@@ -1,12 +1,11 @@
 # dsh-decision — decision layer as a profile patch over dsh-base.
-# Machine Decision in shadow: Jev evaluates in the background while native
-# DSH behavior stays authoritative. Review evidence before enforcing.
+# Built-in protocols (systemone, openai-decisions, openrouter-decisions) and
+# presets are included directly in @techs/dsh-decision.
 - insert:
-    # Core: neutral judgments, deterministic policy and DSH seams.
     - id: decision
       name: "@techs/dsh-decision"
       config:
-        provider: jev
+        provider: vercel-jev
         # Standalone Auto requires permission: auto + enforcement: enforce.
         # It uses Full Access. See docs/integration.md before enabling.
         permission: machine
@@ -14,9 +13,25 @@
         machine:
           uncertain: human
         privacy:
-          outbound: redact # redact masks credential-shaped content before Jev; raw sends as-is
+          outbound: redact # redact masks credential-shaped content before outbound calls; raw sends as-is
         audit:
           enabled: true # sanitized verdict audit; defaults to ~/.local/state/dsh-decision/dsh-audit.jsonl
+        providers:
+          vercel-jev:
+            preset: vercel-jev
+            # Uses AI_GATEWAY_API_KEY by default (or host credentials via Web UI).
+          # typesafe-jev:
+          #   preset: typesafe-jev             # uses JEV_API_KEY -> https://api.typesafe.ai
+          # openai:
+          #   preset: openai                   # uses OPENAI_API_KEY -> https://api.openai.com/v1 (gpt-6-luna)
+          # openrouter:
+          #   preset: openrouter               # uses OPENROUTER_API_KEY -> https://openrouter.ai/api/alpha
+          #   model: baseten/elephant-1
+          # custom-gateway:
+          #   protocol: systemone              # systemone | openai-decisions | openrouter-decisions
+          #   baseUrl: https://gateway.example.com/typesafe
+          #   model: typesafe-ai/jev
+          #   apiKeyEnv: CUSTOM_GATEWAY_KEY
         guardrail:
           enabled: true
           # autoOnly: false                    # true requires an active native Auto session
@@ -44,12 +59,3 @@
         # approval:                            # enabled automatically in machine mode
         #   allowAt: 0.85
         #   rejectBelow: 0.5
-    # Jev adapter: registers on ctx.decision once the core service exists.
-    - id: decision-jev
-      name: "@techs/dsh-decision-jev"
-      config:
-        # Vercel AI Gateway key from the environment; never commit keys.
-        apiKeyEnv: AI_GATEWAY_API_KEY
-        baseUrl: https://ai-gateway.vercel.sh/typesafe
-        model: typesafe-ai/jev
-        # For a direct Jev key instead, use baseUrl: https://api.typesafe.ai and model: jev-latest.

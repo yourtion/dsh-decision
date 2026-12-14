@@ -11,9 +11,6 @@ importers:
       '@techs/dsh-decision':
         specifier: file:../packages/decision
         version: file:../packages/decision(@deepseek-ai/cordis@4.2.0)
-      '@techs/dsh-decision-jev':
-        specifier: file:../packages/decision-jev
-        version: file:../packages/decision-jev(@deepseek-ai/cordis@4.2.0)(@techs/dsh-decision@file:../packages/decision(@deepseek-ai/cordis@4.2.0))
 
 packages:
 
@@ -38,13 +35,6 @@ packages:
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
-  '@techs/dsh-decision-jev@file:../packages/decision-jev':
-    resolution: {directory: ../packages/decision-jev, type: directory}
-    engines: {node: '>=22.19'}
-    peerDependencies:
-      '@deepseek-ai/cordis': ^4.2.0
-      '@techs/dsh-decision': workspace:~
-
   '@techs/dsh-decision@file:../packages/decision':
     resolution: {directory: ../packages/decision, type: directory}
     engines: {node: '>=22.19'}
@@ -66,12 +56,6 @@ snapshots:
       '@standard-schema/spec': 1.1.0
 
   '@standard-schema/spec@1.1.0': {}
-
-  '@techs/dsh-decision-jev@file:../packages/decision-jev(@deepseek-ai/cordis@4.2.0)(@techs/dsh-decision@file:../packages/decision(@deepseek-ai/cordis@4.2.0))':
-    dependencies:
-      '@deepseek-ai/cordis': 4.2.0
-      '@deepseek-ai/schemastery': 3.20.0
-      '@techs/dsh-decision': file:../packages/decision(@deepseek-ai/cordis@4.2.0)
 
   '@techs/dsh-decision@file:../packages/decision(@deepseek-ai/cordis@4.2.0)':
     dependencies:
