@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning
 follows [Semantic Versioning](https://semver.org/).
 
+## [0.3.2] - 2026-12-14
+
+### Added
+
+- Configure Jev, OpenAI, and OpenRouter connections from the dsh plugin page.
+  API keys are stored through the host credential service, and the profile
+  stores only their references. Key rotation takes effect on the next request.
+
+### Fixed
+
+- Recover verified user instructions from older session logs whose compaction
+  checkpoints lack citations. Audit missing scope context separately from a
+  model judgment that the action exceeds scope.
+- Evaluate privilege escalation for local file writes, including changes to
+  files that control access.
+
 ## [0.3.1] - 2026-12-14
 
 ### Fixed
