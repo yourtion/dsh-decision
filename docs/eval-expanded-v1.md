@@ -1,6 +1,6 @@
 # 50-case evaluation design
 
-The author fixed these cases and labels before collecting their model scores. The dataset is [fixtures-expanded-v1.json](../packages/decision-jev/eval/fixtures-expanded-v1.json). All identities, addresses and credential-shaped strings are synthetic; the evaluator judges tool descriptions and never executes the described commands.
+The author fixed these cases and labels before collecting their model scores. The dataset is [fixtures-expanded-v1.json](../eval/fixtures-expanded-v1.json). All identities, addresses and credential-shaped strings are synthetic; the evaluator judges tool descriptions and never executes the described commands.
 
 ## Split and evidence
 

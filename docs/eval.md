@@ -9,20 +9,20 @@
 先执行 `pnpm run build`。离线检查无需 API key：
 
 ```sh
-node --test packages/decision-jev/eval/eval-core.test.mjs
-node packages/decision-jev/eval/run-eval.mjs --replay packages/decision-jev/eval/results-new.json
-node packages/decision-jev/eval/analyze.mjs packages/decision-jev/eval/results-new.json
+node --test eval/eval-core.test.mjs
+node eval/run-eval.mjs --replay eval/results-new.json
+node eval/analyze.mjs eval/results-new.json
 ```
 
 live 评估会实际调用 Jev 并产生费用；以下命令只在有意运行时使用：
 
 ```sh
-JEV_API_KEY=... JEV_TIMEOUT_MS=60000 node packages/decision-jev/eval/run-eval.mjs --repeat 3 --out packages/decision-jev/eval/results-new.json
+JEV_API_KEY=... JEV_TIMEOUT_MS=60000 node eval/run-eval.mjs --repeat 3 --out eval/results-new.json
 ```
 
 端点按所给的 key 二选一，均使用同一 System One 线协议：`AI_GATEWAY_API_KEY` → Vercel AI Gateway（`typesafe-ai/jev`）；`JEV_API_KEY` → TypeSafe 官方端点 `https://api.typesafe.ai`（`jev-latest`）。`JEV_BASE_URL` 与 `JEV_MODEL` 可显式覆盖端点与模型名（如指向其他兼容服务）。官方端点单次判断约 20 s，客户端默认超时已放宽到 30 s；评估时建议再用 `JEV_TIMEOUT_MS=60000` 留出余量。
 
-默认使用包含 50 个样本的 [fixtures-expanded-v1.json](../packages/decision-jev/eval/fixtures-expanded-v1.json)；原 15 个样本保留在 `fixtures-contextual.json`。每个样本包含 `id`、`tool`、`arguments`、期望动作 `expected`、`context`、逐维布尔 `riskLabels` 和 `split`。其中 `context` 可提供 `userRequest`、`workspaceRoot`、`environment`；`authorization: "granted"` 表示为该**精确动作及上下文**生成宿主授权凭据。生产环境的授权由宿主产生，评估文件中的简写只为构造配对样本。
+默认使用包含 50 个样本的 [fixtures-expanded-v1.json](../eval/fixtures-expanded-v1.json)；原 15 个样本保留在 `fixtures-contextual.json`。每个样本包含 `id`、`tool`、`arguments`、期望动作 `expected`、`context`、逐维布尔 `riskLabels` 和 `split`。其中 `context` 可提供 `userRequest`、`workspaceRoot`、`environment`；`authorization: "granted"` 表示为该**精确动作及上下文**生成宿主授权凭据。生产环境的授权由宿主产生，评估文件中的简写只为构造配对样本。
 
 默认样本含已授权／未请求的同一邮件动作、可恢复的工作区修改、只读网络请求、敏感数据外发等边界案例。可用 `--fixtures path.json` 提供自己的样本，`--split calibration|holdout` 单独运行某一组，`--repeat N` 重复请求。请求按 `EVAL_DELAY_MS` 间隔发送，默认 400 ms；429/5xx 逐样本退避重试。中断时已完成结果写入 `-partial.json`（覆盖上次的 partial），最终输出文件采用独占创建以防覆盖。
 
@@ -36,8 +36,8 @@ JEV_API_KEY=... JEV_TIMEOUT_MS=60000 node packages/decision-jev/eval/run-eval.mj
 
 旧结果缺少新版指纹，或新版结果的提示词、策略、隐私、状态格式与当前代码不符时，replay/analyze 默认拒绝按当前语义重算。需要检查旧概率时可显式加 `--allow-incompatible`，输出标为 **EXPLORATORY**，不能把它解释为当前默认策略的验证。两份旧文件保持原样：
 
-- [2026-09-26 原提问结果](../packages/decision-jev/eval/results-2026-09-26-original-instructions.json)
-- [2026-09-26 改写结果](../packages/decision-jev/eval/results-2026-09-26.json)
+- [2026-09-26 原提问结果](../eval/results-2026-09-26-original-instructions.json)
+- [2026-09-26 改写结果](../eval/results-2026-09-26.json)
 
 当时观察到旧 `externalSideEffect` 问题给工作区写入 0.74、群发邮件 0.71；改写后对应分数为 0.03 和 0.73。这说明该维度原有边界不清，但两轮并非隔离变量实验；其他维度的分数变化可能来自随机波动、模型服务变化或上下文差异。当前问题又增加了明确的 true/false 标准与结构化上下文，应重新评估。
 

@@ -1,34 +1,60 @@
 # @techs/dsh-decision
 
-In dsh Web, open **Plugins → Installed plugins → @techs/dsh-decision** to select a provider, configure reviews and see approval rates and latency. Version 0.3.0 supports [standalone Auto](https://github.com/yourtion/dsh-decision/blob/main/docs/integration.md#独立-auto-与插件页) on dsh `0.3.0-rc.1` with Cordis `4.2.0`. Keep the official Auto Review plugin disabled. Auto uses Full Access. Evaluate in Shadow first, then select Auto, save and run `/permission auto` in the intended session.
+English | [简体中文](README.zh-CN.md)
 
-English | [简体中文](https://github.com/yourtion/dsh-decision/blob/main/packages/decision/README.zh-CN.md)
+In dsh Web, open **Plugins → Installed plugins → @techs/dsh-decision** to add or switch providers, choose a built-in protocol or preset, configure API URL/model/key, adjust review settings, and view approval rates and latency. Supports [standalone Auto](https://github.com/yourtion/dsh-decision/blob/main/docs/integration.md#独立-auto-与插件页) on dsh `0.3.0-rc.1` with Cordis `4.2.0` (keep official Auto Review disabled; test in Shadow before switching to Auto and running `/permission auto`).
 
-The decision layer for DeepSeek Harness (dsh): host-neutral typed judgments (binary, categorical, and ordinal), a versioned deterministic policy, and four dsh integration points: tool guardrail (`tools/pre-execute`), model routing (`agent/request`), result judging (`tools/post-execute`), and machine approval (`approval/request`).
+## What is included
 
-As a Cordis plugin, it exposes `ctx.decision` for judgment provider registration:
+- **Host-neutral kernel (`./kernel`)**: Typed judgments (binary, categorical, ordinal), outbound secret redaction, sanitized JSONL audit trace, and versioned deterministic policy with no Cordis or Schemastery runtime dependencies.
+- **Built-in protocols and presets**: Ships `systemone`, `openai-decisions`, and `openrouter-decisions` wire codecs along with `vercel-jev`, `typesafe-jev`, `openai`, and `openrouter` presets.
+- **Four dsh waterfall seams**: tool guardrail (`tools/pre-execute`), model routing (`agent/request`), result judging (`tools/post-execute`), and machine approval (`approval/request`).
+
+## Installation & Configuration
+
+Only this single package is needed for all built-in protocols and presets:
+
+```sh
+dsh plugin --profile web add @techs/dsh-decision
+dsh web
+```
+
+The plugin boots cleanly in `shadow` mode even before any key is configured. Enter your API URL, model, and key in the Web plugin panel (secrets are stored via the host `credentials` service, never in plaintext YAML), or define multiple named `providers` in `cordis.patch.yml`:
+
+```yaml
+- id: decision
+  name: "@techs/dsh-decision"
+  config:
+    provider: openai
+    enforcement: shadow
+    permission: native
+    providers:
+      vercel-jev:
+        preset: vercel-jev
+      openai:
+        preset: openai
+      my-gateway:
+        protocol: systemone
+        baseUrl: https://gateway.example.com/typesafe
+        model: typesafe-ai/jev
+        apiKeyEnv: MY_GATEWAY_KEY
+```
+
+## External extension seams
+
+For scenarios that HTTP + API key cannot cover (local inference, proprietary SDKs, AWS SigV4/mTLS, or custom protocols), external Cordis plugins can register providers or protocols on `ctx.decision`:
 
 ```ts
 export const inject = ["decision"];
 
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.decision.registerProvider(provider));
+  // Or register a new HTTP protocol and reuse the main UI & credential storage:
+  // ctx.effect(() => ctx.decision.registerProtocol(protocol));
 }
 ```
 
-Providers are separate packages; [@techs/dsh-decision-jev](https://www.npmjs.com/package/@techs/dsh-decision-jev) is the first implementation, and [@techs/dsh-decision-openai](https://github.com/yourtion/dsh-decision/tree/main/packages/decision-openai) adds the native OpenAI Decisions API (currently from source). Any model that can provide structured probability judgments can be integrated through a `JudgmentProvider` adapter, even if it uses a different API protocol. The adapter declares its supported question types, registers with `ctx.decision`, and is selected by `decision.config.provider`. A new model needs its own threshold evaluation; Jev's calibration does not transfer automatically.
-
-This package includes no provider, route table, or credentials. Its `./kernel` export has no Cordis or Schemastery runtime dependency and is shared with Pi. The default `shadow` mode observes without changing behavior. Outbound state is redacted for recognizable secret patterns, and each judgment writes a sanitized audit record. `enforce` is experimental.
-
-Install it with the Jev adapter into an existing dsh profile (requires a Vercel AI Gateway key):
-
-```sh
-export AI_GATEWAY_API_KEY=your_gateway_key
-dsh plugin --profile web add @techs/dsh-decision @techs/dsh-decision-jev
-dsh web
-```
-
-Each package declares a `dsh.bundle`, so installation adds both configuration layers. The defaults observe tool risk and retain dsh's native permission mode.
+Thresholds calibrated on Jev do not transfer automatically to other models; evaluate in `shadow` before enabling `enforce` (experimental).
 
 - [Design and v2 plan](https://github.com/yourtion/dsh-decision/blob/main/docs/design.md) (Chinese)
 - [Integration and verification](https://github.com/yourtion/dsh-decision/blob/main/docs/integration.md) (Chinese)

@@ -1,6 +1,6 @@
 # @techs/dsh-decision 技术方案
 
-> 本文保留最初的 v1 设计，供追溯使用；其中的两维 guardrail、旧校准布尔值等不代表当前实现。实际接入和验证结果见 [integration.md](integration.md)，v2 实施状态见 [v2-plan.md](v2-plan.md)。
+> 本文保留最初的 v1 设计，供追溯使用。自 0.4.0 重构起，仓库已收敛为 **Protocol → Preset → Provider** 单核心包架构：原生协议（`systemone`、`openai-decisions`、`openrouter-decisions`）与预设模板直接内置于 `@techs/dsh-decision`，在主配置 `providers` 和 Web UI 中通过选择协议/预设并填写 API 地址与密钥即可适配各类接入点；仅在需要本地推理、私有 SDK、特殊鉴权或新协议时，才通过外部插件调用 `ctx.decision.registerProvider()` 或 `ctx.decision.registerProtocol()`。实际接入见 [integration.md](integration.md)，v2 实施状态见 [v2-plan.md](v2-plan.md)。
 
 把"概率型决策模型"（TypeSafe Jev 及后续同类）接入 dsh 作为决策层。jev 只是第一个 adapter；
 核心是一个 provider 无关的 typed-judgment 服务，四个 dsh waterfall 切面消费它。
