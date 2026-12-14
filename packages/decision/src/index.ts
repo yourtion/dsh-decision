@@ -14,7 +14,7 @@ import type { LlmCallConfig } from "@deepseek-ai/dsh-llm";
 import type { ApprovalRequestEvent, ApprovalOutcome } from "@deepseek-ai/dsh-user-approval/types";
 import { Config, resolveConfig } from "./config.js";
 import type { ResolvedConfig } from "./config.js";
-import { installPanel, ReviewStats } from "./panel.js";
+import { installPanel, sharedReviewStats } from "./panel.js";
 import { installAuto } from "./auto.js";
 import { DecisionRuntime } from "./service.js";
 import {
@@ -26,10 +26,12 @@ import { buildRoutingRequest, decideRouting } from "./seams/routing.js";
 import { buildJudgeRequest, decideJudge, judgeFeedback } from "./seams/judge.js";
 import { buildMachineApprovalRequest, decideMachineApproval } from "./seams/approval.js";
 import { approvalPolicyVersion, trustedForAutoAllow } from "./policy/approval.js";
+import { classifyToolEffect, INAPPLICABLE_RISKS, isLocalDelegation } from "./policy/tool-effect.js";
 import { reviewMessages, ToolFacts } from "./context/review.js";
 import { StepContextStore, taskHint } from "./context/step-context.js";
 import { isDecisionEscalation, markDecisionEscalation } from "./context/provenance.js";
 import { redactText, redactValue } from "./privacy/sanitizer.js";
+import { summarizeToolCall } from "./privacy/tool-summary.js";
 import {
   JsonlTraceSink,
   NULL_TRACE_SINK,
@@ -115,6 +117,7 @@ export type {
   JudgmentDomain,
 } from "./judgment.js";
 export type { DecisionOrigin } from "./context/provenance.js";
+export type { ToolEffect } from "./policy/tool-effect.js";
 export type {
   DecisionAdapter,
   DecisionAnswer,
@@ -168,7 +171,7 @@ export default class DecisionLayer extends Service {
   >();
   readonly #pendingAbortCleanup = new WeakMap<ToolExecution, () => void>();
   readonly #trace: TraceSink;
-  readonly #stats = new ReviewStats();
+  readonly #stats = sharedReviewStats();
   readonly #screened = new WeakMap<ToolExecution, string>();
   readonly #humanReview = new WeakSet<ToolExecution>();
 
@@ -278,7 +281,10 @@ export default class DecisionLayer extends Service {
     const session = agent?.session;
     const context =
       agent && session
-        ? reviewMessages(session, this.#stepContexts.current(agent)?.messages ?? [])
+        ? reviewMessages(session, this.#stepContexts.current(agent)?.messages ?? [], {
+            getSession: (id) => this.ctx.get("sessions")?.get?.(id),
+            contextOverflow: this.#spec.guardrail.contextOverflow,
+          })
         : {};
     const directory: WorkingDirectoryService | undefined = this.ctx.get("workingDirectory");
     const workspaceRoot = exec?.host
@@ -337,14 +343,24 @@ export default class DecisionLayer extends Service {
     next: () => Promise<PreToolDecision>,
   ): Promise<PreToolDecision> {
     if (exec.signal.aborted) return { kind: "cancel" };
-    if (action === "deny") return { kind: "deny", reason: reason ?? "decision-layer: denied." };
+    if (action === "deny") {
+      return {
+        kind: "deny",
+        reason: `${reason ?? "decision-layer: denied."} · ${summarizeToolCall(exec)}`,
+      };
+    }
     // Preserve downstream denials, cancellations and localized asks. Even if a
     // different ask wins, this call must not be answered by our machine seam.
     if (action === "review") this.#humanReview.add(exec);
     const downstream = await next();
     if (exec.signal.aborted) return { kind: "cancel" };
     if (action === "allow" || downstream.kind !== "allow") return downstream;
-    return { kind: "ask", reason: markDecisionEscalation(reason) };
+    return {
+      kind: "ask",
+      reason: markDecisionEscalation(
+        `${reason ?? "Machine decision requires human review."} · ${summarizeToolCall(exec)}`,
+      ),
+    };
   }
 
   async #reviewTool(
@@ -361,6 +377,20 @@ export default class DecisionLayer extends Service {
     const base = { tool: exec.name, ...(sessionId === undefined ? {} : { sessionId }) };
     const evaluate = async () => {
       if (spec.permission !== "auto" && guardrail.autoOnly && !this.#isAuto(exec.agent)) return;
+      const effect = classifyToolEffect(exec, guardrail.effectOverrides, (call) =>
+        isLocalDelegation(this.ctx, call),
+      );
+      if (effect === "internal") {
+        this.#audit("guardrail", {
+          ...base,
+          action: "allow",
+          driver: "deterministic-internal",
+          durationMs: 0,
+          policyVersion: guardrail.policyVersion,
+          toolEffect: effect,
+        });
+        return { action: "allow" as const, driver: "deterministic-internal", reason: undefined };
+      }
       const context = this.#toolContext(exec.agent, exec);
       let reviewContext = context.reviewContext;
       if (guardrail.includeToolContext) {
@@ -376,6 +406,7 @@ export default class DecisionLayer extends Service {
         guardrail.risks,
         { ...context, reviewContext },
         spec.privacy.outbound,
+        INAPPLICABLE_RISKS[effect],
       );
       // Capture the context now, then let the native pipeline start before
       // doing provider work in shadow mode.
@@ -389,9 +420,13 @@ export default class DecisionLayer extends Service {
         ...base,
         action: verdict.action,
         durationMs: Math.round(performance.now() - start),
+        toolEffect: effect,
         ...(verdict.driver ? { driver: verdict.driver } : {}),
         policyVersion: verdict.policyVersion,
-        judgments: binaryJudgments(result),
+        judgments: {
+          ...binaryJudgments(result),
+          ...Object.fromEntries((prepared.inapplicableRisks ?? []).map((key) => [key, 0])),
+        },
         ...(prepared.redactions === 0 ? {} : { redactions: prepared.redactions }),
       });
       return verdict;

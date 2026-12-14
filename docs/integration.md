@@ -197,13 +197,15 @@ dsh web   # 已有 Web 进程则在安装后重启
 | `openai`     | `decision-openai`     | `OPENAI_API_KEY`     | `gpt-6-luna`                 |
 | `openrouter` | `decision-openrouter` | `OPENROUTER_API_KEY` | `baseten/elephant-1`（付费） |
 
-**统计**每 10 秒刷新。插件在内存中分别保留本次加载后最近 1,000 次工具审查和 1,000 次 Auto 宿主审批，重载后清空。策略放行率是放行数除以全部工具审查数（含错误），Shadow 显示预计放行率。平均和 P95 耗时只计审查本身。宿主审批通过率只统计批准与拒绝，取消和无应答单列，平均等待计入全部已结束的审批。页面只显示聚合结果。
+**统计**每 10 秒刷新。插件模块在内存中分别保留最近 1,000 次工具审查和 1,000 次 Auto 宿主审批。保存配置重启插件实例时保留计数，宿主进程或 bundle 模块重新加载后清空。策略放行率是放行数除以全部工具审查数（含错误），Shadow 显示预计放行率。平均和 P95 耗时只计审查本身，内部工具按 0 ms 记录。宿主审批通过率只统计批准与拒绝，取消和无应答单列，平均等待计入全部已结束的审批。页面只显示聚合结果。
 
 **执行边界**
 
 - [`registerAuto(admit)`](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/interaction/permission-presets/src/index.ts#L399-L409) 在选择和恢复时检查准入。Decision 通过 `tools/pre-execute` 审查 Auto 会话的工具和 PTC 内部调用，`tools.guard` 在执行前检查本次调用是否通过审查或已获得一次性批准。拒绝和取消优先于放行。
 - 独立 Auto 要求完整启用内置风险判断，不允许工具过滤、机器审批或失败放行。失败时可以改为 `onFailure: ask`。非 Auto 会话仍按宿主预设执行。Native 和 Machine 默认保留原有全会话 guardrail 行为，可用 `guardrail.autoOnly: true` 限制到外部 Auto 会话。路由和结果审查仍独立配置。
-- 当前目录优先读取工作目录服务。远程执行使用目标主机的目录，缺失时标为未知。以消息 ID 合并可见历史与已接纳的输入。只有可确认的用户指令进入 `userRequest`。项目约束、压缩摘要、来自直接父级的委派和其他 Agent 消息分别标记来源，不能充当用户授权。子 Agent 和继承历史的会话中，缺少浏览器 `rpcId` 的用户来源文本保守地作为事实处理，可能增加人工复核。文本合计超出 8,000 字符时按范围未知处理。
+- 当前目录优先读取工作目录服务。远程执行使用目标主机的目录，缺失时标为未知。以消息 ID 合并可见历史、压缩摘要引用的原始消息与已接纳的输入。子 Agent 沿已加载的委派链最多继承三层父级的用户指令，范围截止到各层委派创建时间。旧版的首条自有创建消息也可标记为父级指令。只有可确认的用户指令进入 `userRequest`。`guardrail.contextOverflow` 默认为 `truncate`，超过 8,000 字符时优先保留最新用户请求及约束，再按消息从新到旧保留其余内容。关键约束缺失时转人工复核。设为 `review` 可恢复整段超限即复核的行为。
+- 宿主按调用效果决定送审维度。`readonly` 跳过破坏、外发和提权，`local-write` 跳过外发和提权，`execute` 保留全部启用的维度。已确认的 harness 内部调用记录 `deterministic-internal` 后继续宿主的权限链路。`guardrail.effectOverrides` 可按工具名覆盖这四种分类。注册工具也可在定义上声明 `decisionEffect`，或用 `decisionEffect: "presentCall"` 确认 `presentCall().kind` 代表调用效果。未知或缺乏效果声明的工具默认完整审查。
+- Decision 发出的拒绝或复核原因包含工具名和脱敏、限长的参数摘要。自由文本和嵌套参数以省略标记显示。
 - `includeToolContext` 默认关闭。开启后会向 guardrail 的判断服务发送匹配的工具描述和参数 Schema（最多 4,000 字符），以及同一 Agent、主机和目录下最近最多 4 次已审且成功的工具调用名称与参数（每条最多 1,000 字符）。过长条目跳过，历史仅保存在内存中。PTC 内部调用使用绑定的 Schema。历史仅供判断事实，不含工具结果或模型推理。默认脱敏无法识别所有私有数据，启用前请检查出站范围。
 
 [独立 Auto 测试](../packages/decision/src/auto.spec.ts)使用真实的预设和审批服务，模拟会话和判断服务。[兼容测试](../packages/decision/src/auto-review.spec.ts)单独覆盖官方插件的两种加载顺序。新增的[六个评测样例](../packages/decision-jev/eval/fixtures-auto-review.json)独立于原校准集。在仓库构建后，可用已配置的 Jev 凭证运行 `pnpm run eval --fixtures eval/fixtures-auto-review.json --split holdout`。样例的期望动作是测试目标，未据此调整阈值。

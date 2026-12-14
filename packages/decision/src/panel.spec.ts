@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { resolveConfig, type Config } from "./config.js";
 import { DecisionRuntime } from "./service.js";
 import { installPanel, ReviewStats, type PanelData } from "./panel.js";
+import DecisionLayer from "./index.js";
 
 describe("review statistics", () => {
   it("keeps policy and host approvals separate and omits identifiers", () => {
@@ -107,6 +108,45 @@ async function setup({ readOnly = false, conflict = false } = {}) {
 }
 const auto = { permission: "auto", enforcement: "enforce", onFailure: "deny" };
 describe("native Decision settings", () => {
+  it("serves the same accumulated statistics after the plugin fiber is recreated", async () => {
+    ctx = new Context();
+    let fetch: (request: Request) => Promise<Response>;
+    ctx.provide("connection", {
+      fetch: {
+        register(route) {
+          fetch = route.fetch;
+          return async () => {};
+        },
+      },
+    });
+    const config = {
+      enforcement: "enforce",
+      audit: { enabled: false },
+      guardrail: { effectOverrides: { fixture: "internal" } },
+    } as const;
+    const get = async (): Promise<PanelData> =>
+      (await fetch(new Request("http://localhost/api/dsh-decision"))).json();
+    const first = await ctx.plugin(DecisionLayer, config);
+    const before = await get();
+    await ctx.waterfall(
+      "tools/pre-execute",
+      {
+        name: "fixture",
+        definition: { name: "fixture" },
+        arguments: {},
+        signal: new AbortController().signal,
+      },
+      async () => ({ kind: "allow" }),
+    );
+    await first.dispose();
+    await ctx.plugin(DecisionLayer, { ...config, timeoutMs: 9_000 });
+    const after = await get();
+    expect(after.revision).not.toBe(before.revision);
+    expect(after.config.timeoutMs).toBe(9_000);
+    expect(after.stats.total).toBe(before.stats.total + 1);
+    expect(after.stats.allowed).toBe(before.stats.allowed + 1);
+  });
+
   it("uses the host editor and preserves unrelated fields without exposing them", async () => {
     const t = await setup();
     expect(t.data.providers).toEqual([{ id: "jev", model: "test", binary: true }]);

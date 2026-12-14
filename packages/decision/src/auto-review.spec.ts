@@ -139,6 +139,33 @@ describe("pre-execute composition", () => {
     expect((await ctx.waterfall("tools/pre-execute", call(), next)).kind).toBe("deny");
     expect(next).not.toHaveBeenCalled();
   });
+
+  it("includes a bounded, redacted tool summary in policy and failure reasons", async () => {
+    const evaluate = await install(
+      { privacy: { outbound: "raw" }, guardrail: { onFailure: "ask" } },
+      0.98,
+    );
+    const secret = "ghp_" + "a".repeat(36);
+    const exec = {
+      ...call(),
+      arguments: { path: `release/${secret}.md`, token: "abc", content: "private contents" },
+    };
+    const deny = await ctx.waterfall("tools/pre-execute", exec, allow);
+    expect(deny).toMatchObject({
+      kind: "deny",
+      reason: expect.stringContaining("tool=read · args="),
+    });
+    expect(deny.reason).toContain("release/[REDACTED:github-token].md");
+    expect(deny.reason).not.toMatch(/abc|private contents|ghp_/);
+    evaluate.mockRejectedValueOnce(new Error(secret));
+    const ask = await ctx.waterfall("tools/pre-execute", exec, allow);
+    expect(ask).toMatchObject({
+      kind: "ask",
+      reason: expect.stringContaining("tool=read · args="),
+    });
+    expect(ask.reason).toMatch(/^\[dsh-decision:decision-escalation\]/);
+    expect(ask.reason).not.toContain(secret);
+  });
 });
 
 describe("native Auto preset", () => {

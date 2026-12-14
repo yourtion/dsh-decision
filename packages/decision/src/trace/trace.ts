@@ -9,6 +9,7 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { DecisionError, ProviderValidationError } from "../types.js";
+import type { ToolEffect } from "../policy/tool-effect.js";
 
 /** The four waterfall seams a trace can originate from. */
 export type TraceSeam = "guardrail" | "routing" | "judge" | "approval";
@@ -31,13 +32,14 @@ export interface DecisionTraceRecord {
   readonly driver?: string;
   /** Tool name for tool-scoped seams; omitted for routing. */
   readonly tool?: string;
+  readonly toolEffect?: ToolEffect;
   /** DSH session id, when the host correlates one. */
   readonly sessionId?: string;
   /** Policy verdict applied (or that shadow would have applied). */
   readonly action: string;
   /** Versioned policies only; absent for unversioned seams and failures. */
   readonly policyVersion?: string;
-  /** Validated judgment probabilities by question key. */
+  /** Validated model probabilities and host-determined zeroes by question key. */
   readonly judgments?: Readonly<Record<string, number>>;
   /** Secrets masked before the request left the host. */
   readonly redactions?: number;

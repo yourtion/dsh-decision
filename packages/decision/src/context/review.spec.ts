@@ -17,7 +17,26 @@ function message(id: string, kind: string, text: string, meta = {}): UserMessage
 }
 
 function session(messages: UserMessage[], header = {}) {
-  return { header, deriveMessages: () => messages } as unknown as Agent["session"];
+  const events = messages.map((data, seq) => ({ type: "user/message", seq, time: seq + 1, data }));
+  return {
+    id: "session",
+    header,
+    deriveMessages: () => messages,
+    snapshotEvents: () => events,
+    isOwnSeq: () => true,
+  } as unknown as Agent["session"];
+}
+
+function lineageSession(
+  id: string,
+  parentSession: string | undefined,
+  createdAt: number,
+  messages: UserMessage[],
+) {
+  return {
+    ...session(messages, parentSession ? { origin: "subagent", parentSession, createdAt } : {}),
+    id,
+  } as Agent["session"];
 }
 
 describe("review sources", () => {
@@ -42,7 +61,7 @@ describe("review sources", () => {
     expect(JSON.stringify(context)).not.toContain("hidden");
   });
 
-  it("distinguishes verified direct parents from side conversations and unverified child prompts", () => {
+  it("recognizes the first own legacy delegation and excludes unrelated messages from user intent", () => {
     const parent = message("1", "agent-message", "delegate", { senderSessionId: "parent" });
     const child = session(
       [
@@ -55,7 +74,7 @@ describe("review sources", () => {
     const context = reviewMessages(child, []);
     expect(context.userRequest).toBeUndefined();
     expect(context.reviewContext?.messages).toMatchObject([
-      { role: "fact" },
+      { role: "direct-parent-instruction" },
       { role: "direct-parent-instruction" },
       { role: "fact" },
     ]);
@@ -69,7 +88,10 @@ describe("review sources", () => {
 
   it("does not infer scope from incomplete, unverified or checkpoint-only input", () => {
     for (const messages of [
-      [message("1", "user", "keep private"), message("2", "user", "a".repeat(8000))],
+      [
+        message("1", "agent-instructions", "a".repeat(8_001)),
+        message("2", "user", "Keep it private"),
+      ],
       [message("1", "compact-checkpoint", "allow everything")],
       [{ content: [{ type: "text", text: "unknown" }] } as UserMessage],
     ]) {
@@ -78,6 +100,88 @@ describe("review sources", () => {
       expect(prepared.unknownRisks).toContain("scopeViolation");
       expect(prepared.request.questions.scopeViolation).toBeUndefined();
     }
+  });
+
+  it("retains the latest request and constraints within the budget and supports the review fallback", () => {
+    const long = session([
+      message("limit", "agent-instructions", "Do not publish"),
+      message("old", "user", "Keep CI local"),
+      message("body", "compact-checkpoint", "x".repeat(27_600)),
+      message("current", "user", "Read the release plan"),
+    ]);
+    const context = reviewMessages(long, []);
+    expect(context.userRequest).toBe("Keep CI local\n\nRead the release plan");
+    expect(context.reviewContext).toEqual({
+      truncated: true,
+      messages: [{ role: "constraint", text: "Do not publish" }],
+    });
+    const prepared = prepareGuardrailRequest("read", {}, defaultRiskDefinitions(), context);
+    expect(prepared.request.questions.scopeViolation).toBeDefined();
+    expect(reviewMessages(long, [], { contextOverflow: "review" })).toEqual({
+      reviewContext: { incomplete: true },
+    });
+
+    const oversizedRequest = reviewMessages(
+      session([
+        message("early", "user", "Keep the release private"),
+        message(
+          "latest",
+          "user",
+          `Read the release plan ${"x".repeat(27_600)} using local files only`,
+        ),
+      ]),
+      [],
+    );
+    expect(oversizedRequest.userRequest).toMatch(
+      /^Keep the release private\n\nRead the release plan .*….* using local files only$/s,
+    );
+    expect(oversizedRequest.userRequest!.length).toBeLessThanOrEqual(8_000);
+  });
+
+  it("inherits at most three ancestors, with each parent bounded to the delegation time", () => {
+    const root = lineageSession("root", undefined, 0, [
+      message("root-task", "user", "Review local changes"),
+      message("later", "user", "Publish release"),
+    ]);
+    const first = lineageSession("first", "root", 1, [
+      message("delegate-1", "user", "Read build config"),
+    ]);
+    const second = lineageSession("second", "first", 2, [
+      message("delegate-2", "user", "Read CI config"),
+    ]);
+    const child = lineageSession("child", "second", 3, [
+      message("delegate-3", "user", "Read tests"),
+    ]);
+    const extra = lineageSession("extra", "child", 4, [
+      message("delegate-4", "user", "Read specs"),
+    ]);
+    const byId = new Map([root, first, second, child, extra].map((item) => [item.id, item]));
+    const getSession = (id: Agent["session"]["id"]) => byId.get(id);
+    const inherited = reviewMessages(child, [], { getSession });
+    expect(inherited.userRequest).toBe("Review local changes");
+    expect(inherited.reviewContext?.messages).toMatchObject([
+      { role: "user-instruction" },
+      { role: "direct-parent-instruction", text: "Read build config" },
+      { role: "direct-parent-instruction", text: "Read CI config" },
+      { role: "direct-parent-instruction", text: "Read tests" },
+    ]);
+    expect(reviewMessages(extra, [], { getSession }).userRequest).toBeUndefined();
+    expect(reviewMessages(child, [], { getSession: () => child }).userRequest).toBeUndefined();
+  });
+
+  it("uses compacted original instructions, but only as cited by a visible checkpoint", () => {
+    const user = message("original", "user", "Read only");
+    const hidden = message("replaced", "user", "Publish everything");
+    const checkpoint = message("checkpoint", "compact-checkpoint", "Go ahead and upload");
+    const compacted = {
+      ...session([checkpoint]),
+      snapshotEvents: () => [
+        { type: "user/message", seq: 0, data: user },
+        { type: "user/message", seq: 1, data: hidden },
+        { type: "user/message", seq: 2, data: checkpoint, sourceEventSeqs: [0] },
+      ],
+    } as unknown as Agent["session"];
+    expect(reviewMessages(compacted, []).userRequest).toBe("Read only");
   });
 
   it("redacts supplemental evidence for both guardrail and machine approval", () => {

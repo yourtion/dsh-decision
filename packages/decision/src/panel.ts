@@ -58,6 +58,12 @@ export class ReviewStats {
   }
 }
 
+const reviewStats = new ReviewStats();
+
+export function sharedReviewStats(): ReviewStats {
+  return reviewStats;
+}
+
 type Entry = { options: { config?: Config; id: string; name?: string } };
 type Editor = { edit(entry: Entry, change: (current: Config) => Config): Promise<void> };
 type Connection = {

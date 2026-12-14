@@ -5,13 +5,24 @@ import type { DecisionState } from "../types.js";
 import type { ToolDecisionContext } from "../seams/guardrail.js";
 
 const MAX_TEXT = 8_000;
+const MAX_PARENT_HOPS = 3;
 const MAX_SCHEMA = 4_000;
 const MAX_CALL = 1_000;
 const MAX_CALLS = 4;
 
 type Role = "user-instruction" | "direct-parent-instruction" | "constraint" | "checkpoint" | "fact";
+type Session = Agent["session"];
+type ReviewMessage = { readonly role: Role; readonly text: string };
+type ReviewOptions = {
+  readonly getSession?: (id: Session["id"]) => Session | undefined;
+  readonly contextOverflow?: "truncate" | "review";
+};
 
-function sourceRole(message: UserMessage, session: Agent["session"]): Role | undefined {
+function sourceRole(
+  message: UserMessage,
+  session: Session,
+  firstOwnInput?: UserMessage,
+): Role | undefined {
   const source = message.source;
   const kind: string | undefined = source?.kind;
   const header = session.header;
@@ -21,51 +32,193 @@ function sourceRole(message: UserMessage, session: Agent["session"]): Role | und
     return header.origin === "subagent" &&
       header.parentSession !== undefined &&
       "senderSessionId" in source &&
-      source.senderSessionId === header.parentSession
+      source.senderSessionId === header.parentSession &&
+      (!("form" in source) || source.form === "relay")
       ? "direct-parent-instruction"
       : "fact";
   }
-  // A child creation prompt can also have kind=user. Without verified provenance
-  // on a fork, don't promote a model-authored prompt to a user instruction.
   if (kind !== "user") return undefined;
   if (
     (header.origin === "subagent" || header.isSeeded) &&
     !("rpcId" in source && typeof source.rpcId === "string")
-  )
-    return "fact";
+  ) {
+    // Older hosts persisted the first child task as an ordinary user message.
+    return header.origin === "subagent" &&
+      header.parentSession !== undefined &&
+      (message === firstOwnInput || (message.id !== undefined && message.id === firstOwnInput?.id))
+      ? "direct-parent-instruction"
+      : "fact";
+  }
   return "user-instruction";
 }
 
-/** Merge admitted steering with the visible transcript by durable identity, never by text. */
-export function reviewMessages(
-  session: Agent["session"],
-  admitted: readonly UserMessage[],
-): ToolDecisionContext {
-  const visible = session.deriveMessages().filter((m) => m.role === "user");
-  const seen = new Set<string>();
-  const messages: { role: Role; text: string }[] = [];
-  let size = 0;
-  for (const message of [...visible, ...admitted]) {
-    if (message.id && seen.has(message.id)) continue;
-    if (message.id) seen.add(message.id);
-    const role = sourceRole(message, session);
-    if (!role) continue;
-    const text = message.content
-      .flatMap((block) => (block.type === "text" ? [block.text] : []))
-      .join("\n");
-    if (!text.trim()) continue;
-    size += text.length + (messages.length ? 2 : 0);
-    // Never silently drop a restriction to fit a later instruction.
-    if (size > MAX_TEXT) return { reviewContext: { incomplete: true } };
-    messages.push({ role, text });
+function reviewTranscript(session: Session, admitted: readonly UserMessage[], before?: number) {
+  const visible = session.deriveMessages().filter((message) => message.role === "user");
+  const events =
+    session.header.origin === "subagent" ||
+    before !== undefined ||
+    visible.some((message) => isCheckpoint(message))
+      ? (session.snapshotEvents?.().filter((event) => event.type === "user/message") ?? [])
+      : [];
+  const firstOwnInput =
+    session.header.origin === "subagent"
+      ? events.find((event) => {
+          const kind: string | undefined = event.data.source?.kind;
+          return session.isOwnSeq?.(event.seq) && (kind === "user" || kind === "agent-message");
+        })?.data
+      : undefined;
+  const byId = new Map(events.map((event) => [event.data.id, event]));
+  const bySeq = new Map(events.map((event) => [event.seq, event]));
+  const recovered = visible.flatMap((message) => {
+    if (!isCheckpoint(message)) return message;
+    // Compaction cites the original messages. Recover their provenance from
+    // the host's log instead of treating the generated summary as authority.
+    const seqs = [...(byId.get(message.id)?.sourceEventSeqs ?? [])];
+    const seen = new Set(seqs);
+    for (const seq of seqs) {
+      const event = bySeq.get(seq);
+      if (!event || !isCheckpoint(event.data)) continue;
+      for (const previous of event.sourceEventSeqs ?? []) {
+        if (seen.has(previous)) continue;
+        seen.add(previous);
+        seqs.push(previous);
+      }
+    }
+    return [
+      ...[...seen].toSorted((a, b) => a - b).flatMap((seq) => bySeq.get(seq)?.data ?? []),
+      message,
+    ];
+  });
+  if (before === undefined) return { candidates: [...recovered, ...admitted], firstOwnInput };
+
+  // A later parent turn can be about an unrelated task. Only inherit messages
+  // visible now that were already recorded when this delegation was created.
+  const inherited = new Set(
+    events.filter((event) => event.time <= before).map((event) => event.data.id),
+  );
+  return {
+    candidates: recovered.filter(
+      (message) => message.id !== undefined && inherited.has(message.id),
+    ),
+    firstOwnInput,
+  };
+}
+
+function isCheckpoint(message: UserMessage): boolean {
+  const kind: string | undefined = message.source?.kind;
+  return kind === "compact-checkpoint";
+}
+
+function truncateMessages(messages: readonly ReviewMessage[]) {
+  const latest = messages.findLast((message) => message.role === "user-instruction");
+  const required = messages.filter(
+    (message) => message.role === "constraint" || message.role === "direct-parent-instruction",
+  );
+  const requiredSet = new Set(required);
+  const reserve = Math.min(
+    MAX_TEXT / 2,
+    required.reduce((size, message) => size + message.text.length + 2, 0),
+  );
+  const rest = messages
+    .toReversed()
+    .filter((message) => message !== latest && !requiredSet.has(message));
+  const previousRequest = rest.find((message) => message.role === "user-instruction");
+  const previousReserve = previousRequest ? Math.min(1_000, previousRequest.text.length + 2) : 0;
+  const priority = [...(latest ? [latest] : []), ...required.toReversed(), ...rest];
+  const kept = new Map<ReviewMessage, ReviewMessage>();
+  let remaining = MAX_TEXT;
+  let incomplete = false;
+  for (const message of priority) {
+    const separator = kept.size ? 2 : 0;
+    const budget =
+      message === latest ? remaining - reserve - previousReserve : remaining - separator;
+    if (message.text.length <= budget) {
+      kept.set(message, message);
+      remaining -= message.text.length + separator;
+    } else if (message === latest && budget > 3) {
+      const head = Math.ceil((budget - 1) / 2);
+      const tail = budget - 1 - head;
+      kept.set(message, {
+        ...message,
+        text: `${message.text.slice(0, head)}…${message.text.slice(-tail)}`,
+      });
+      remaining -= budget;
+    } else if (requiredSet.has(message)) {
+      incomplete = true;
+    }
   }
-  const userRequest = messages
-    .filter((m) => m.role === "user-instruction")
-    .map((m) => m.text)
-    .join("\n\n");
+  return { messages: messages.flatMap((message) => kept.get(message) ?? []), incomplete };
+}
+
+/** Merge admitted steering and verified ancestry by durable identity, never by text. */
+export function reviewMessages(
+  session: Session,
+  admitted: readonly UserMessage[],
+  options: ReviewOptions = {},
+): ToolDecisionContext {
+  const lineage: { session: Session; before?: number }[] = [{ session }];
+  const visited = new Set([session.id]);
+  for (let child = session; lineage.length <= MAX_PARENT_HOPS;) {
+    const { origin, parentSession, createdAt } = child.header;
+    if (
+      origin !== "subagent" ||
+      parentSession === undefined ||
+      !Number.isFinite(createdAt) ||
+      visited.has(parentSession)
+    )
+      break;
+    const parent = options.getSession?.(parentSession);
+    if (!parent || parent.id !== parentSession) break;
+    visited.add(parent.id);
+    lineage.unshift({ session: parent, before: createdAt });
+    child = parent;
+  }
+
+  const seen = new Set<string>();
+  let messages: ReviewMessage[] = [];
+  let size = 0;
+  for (const source of lineage) {
+    const current = source.session === session;
+    const { candidates, firstOwnInput } = reviewTranscript(
+      source.session,
+      current ? admitted : [],
+      source.before,
+    );
+    for (const message of candidates) {
+      if (message.id && seen.has(message.id)) continue;
+      const role = sourceRole(message, source.session, firstOwnInput);
+      if (!role || (!current && (role === "fact" || role === "checkpoint"))) continue;
+      const text = message.content
+        .flatMap((block) => (block.type === "text" ? [block.text] : []))
+        .join("\n");
+      if (!text.trim()) continue;
+      if (message.id) seen.add(message.id);
+      size += text.length + (messages.length ? 2 : 0);
+      messages.push({ role, text });
+    }
+  }
+  const truncated = size > MAX_TEXT;
+  let incomplete = false;
+  if (truncated) {
+    if (options.contextOverflow === "review") return { reviewContext: { incomplete: true } };
+    ({ messages, incomplete } = truncateMessages(messages));
+  }
+  const userMessages = messages.filter((m) => m.role === "user-instruction").map((m) => m.text);
+  const userRequest = userMessages.join("\n\n");
+  const contextMessages = truncated
+    ? messages.filter((m) => m.role !== "user-instruction")
+    : messages;
   return {
     ...(userRequest ? { userRequest } : {}),
-    ...(messages.some((m) => m.role !== "user-instruction") ? { reviewContext: { messages } } : {}),
+    ...(truncated || messages.some((m) => m.role !== "user-instruction")
+      ? {
+          reviewContext: {
+            messages: contextMessages,
+            ...(truncated ? { truncated: true } : {}),
+            ...(incomplete ? { incomplete: true } : {}),
+          },
+        }
+      : {}),
   };
 }
 

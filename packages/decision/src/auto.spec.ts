@@ -32,12 +32,17 @@ async function setup(options: DecisionConfig = {}) {
       return { stateOf: () => state };
     },
   });
+  const user = {
+    id: "request",
+    role: "user",
+    source: { kind: "user" },
+    content: [{ type: "text", text: "Read docs" }],
+  };
   const session = {
     id: "s",
     header: { cwd: "/repo" },
-    deriveMessages: () => [
-      { role: "user", source: { kind: "user" }, content: [{ type: "text", text: "Read docs" }] },
-    ],
+    deriveMessages: () => [user],
+    snapshotEvents: () => [{ type: "user/message", time: 1, seq: 0, data: user }],
     append(type: string, data: unknown) {
       const event = { type, data };
       for (const apply of projections) apply(event);
@@ -54,7 +59,10 @@ async function setup(options: DecisionConfig = {}) {
       };
     },
   });
-  ctx.provide("sessions", { list: () => [session] });
+  ctx.provide("sessions", {
+    list: () => [session],
+    get: (id: string) => (id === session.id ? session : undefined),
+  });
   ctx.provide("agents", { list: () => [] });
   ctx.provide("shell", { sandboxMode: "workspace-write" });
   ctx.provide("workingDirectory", { get: () => "/repo" });
@@ -106,6 +114,100 @@ async function setup(options: DecisionConfig = {}) {
 }
 
 describe("standalone Auto", () => {
+  it("asks the provider about scope for a delegated child with a legacy prompt", async () => {
+    const t = await setup();
+    t.register();
+    t.select();
+    const prompt = {
+      id: "delegation",
+      role: "user",
+      source: { kind: "user" },
+      content: [{ type: "text", text: "Read CI docs" }],
+    };
+    const child = {
+      ...t.session,
+      id: "child",
+      header: { cwd: "/repo", origin: "subagent", parentSession: t.session.id, createdAt: 2 },
+      deriveMessages: () => [prompt],
+      snapshotEvents: () => [{ type: "user/message", time: 2, seq: 0, data: prompt }],
+      isOwnSeq: () => true,
+    };
+    const exec = { ...t.exec, agent: { id: "child", session: child } };
+    expect(await t.run(exec)).toEqual({ kind: "allow" });
+    expect(t.check(exec)).toBeUndefined();
+    const request = t.evaluate.mock.calls[0][0];
+    expect(request.questions.scopeViolation).toBeDefined();
+    expect(request.state).toMatchObject({
+      userRequest: "Read docs",
+      reviewContext: {
+        messages: [
+          { role: "user-instruction", text: "Read docs" },
+          { role: "direct-parent-instruction", text: "Read CI docs" },
+        ],
+      },
+    });
+  });
+
+  it("records same-tree messaging as a completed review without calling the provider", async () => {
+    const t = await setup();
+    t.register();
+    t.select();
+    const exec = {
+      ...t.exec,
+      name: "send_message",
+      arguments: { agent: "lead", message: "Release CI results" },
+      definition: {
+        name: "send_message",
+        host: "independent",
+        parameters: { properties: { agent: {}, message: {} } },
+      },
+    };
+    const nativeDeny = vi.fn(async () => ({ kind: "deny", reason: "native denial" }));
+    expect(await ctx.waterfall("tools/pre-execute", exec, nativeDeny)).toEqual({
+      kind: "deny",
+      reason: "native denial",
+    });
+    expect(nativeDeny).toHaveBeenCalledOnce();
+    expect(t.check(exec)).toContain("no completed review");
+    expect(await t.run(exec)).toEqual({ kind: "allow" });
+    expect(t.check(exec)).toBeUndefined();
+    expect(t.evaluate).not.toHaveBeenCalled();
+    expect(t.traces).toContainEqual(
+      expect.objectContaining({
+        action: "allow",
+        driver: "deterministic-internal",
+        durationMs: 0,
+        toolEffect: "internal",
+      }),
+    );
+  });
+
+  it("uses trusted read effects even with external-looking arguments and zero review thresholds", async () => {
+    const t = await setup({ guardrail: { risks: { externalSideEffect: { reviewAt: 0 } } } });
+    t.register();
+    t.select();
+    t.scores.destructive = 0.99;
+    const exec = {
+      ...t.exec,
+      name: "read",
+      arguments: { path: "release/CI.md" },
+      definition: { name: "read", parameters: {} },
+    };
+    expect(await t.run(exec)).toEqual({ kind: "allow" });
+    const { questions } = t.evaluate.mock.calls[0][0];
+    expect(Object.keys(questions)).toEqual(["secretExposure", "privacyExposure", "scopeViolation"]);
+    expect(t.traces).toContainEqual(
+      expect.objectContaining({
+        toolEffect: "readonly",
+        judgments: expect.objectContaining({
+          destructive: 0,
+          externalSideEffect: 0,
+          privilegeEscalation: 0,
+        }),
+      }),
+    );
+  });
+
   it("rejects incomplete enforcement configurations", () => {
     for (const invalid of [
       { enforcement: "shadow" },

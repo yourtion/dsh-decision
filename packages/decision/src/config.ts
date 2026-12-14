@@ -8,6 +8,7 @@
 import z from "@deepseek-ai/schemastery";
 import type { OutboundPrivacy } from "./privacy/sanitizer.js";
 import { defaultAuditPath } from "./trace/trace.js";
+import { TOOL_EFFECTS, type ToolEffect } from "./policy/tool-effect.js";
 import {
   resolveGuardrailRisks,
   GUARDRAIL_RISKS,
@@ -31,6 +32,8 @@ export interface MachineConfig {
 export type GuardrailFailure = "allow" | "ask" | "deny";
 
 export interface GuardrailConfig {
+  readonly effectOverrides?: Readonly<Record<string, ToolEffect>>;
+  readonly contextOverflow?: "truncate" | "review";
   /** Restrict this additional guardrail to sessions using the host's Auto preset. */
   readonly autoOnly?: boolean;
   /** Include bounded tool schemas and recent successful calls as untrusted facts. */
@@ -157,6 +160,8 @@ export const Config: z<Config> = z.object({
   privacy: z.object({ outbound: z.union(["redact", "raw"] as const) }),
   audit: z.object({ enabled: z.boolean(), path: z.string() }),
   guardrail: z.object({
+    effectOverrides: z.dict(z.union(TOOL_EFFECTS)),
+    contextOverflow: z.union(["truncate", "review"] as const),
     autoOnly: z.boolean(),
     includeToolContext: z.boolean(),
     enabled: z.boolean(),
@@ -263,6 +268,8 @@ export const Config: z<Config> = z.object({
 
 /** Fully-defaulted guardrail spec. */
 export interface GuardrailSpec {
+  readonly effectOverrides?: ReadonlyMap<string, ToolEffect>;
+  readonly contextOverflow?: "truncate" | "review";
   readonly autoOnly?: boolean;
   readonly includeToolContext?: boolean;
   readonly enabled: boolean;
@@ -340,6 +347,12 @@ export function resolveConfig(config: Config): ResolvedConfig {
   const enforcement = config.enforcement ?? config.mode ?? "shadow";
   const permission = config.permission ?? (config.approval?.enabled ? "machine" : "native");
   const guardrailRaw = config.guardrail ?? {};
+  const effectOverrides = new Map(Object.entries(guardrailRaw.effectOverrides ?? {}));
+  for (const [name, effect] of effectOverrides) {
+    if (!name.trim() || !TOOL_EFFECTS.includes(effect)) {
+      throw new Error(`dsh-decision: invalid tool effect override for "${name}".`);
+    }
+  }
   const resolvedRisks = resolveGuardrailRisks({
     allowBelow: guardrailRaw.allowBelow,
     denyAt: guardrailRaw.denyAt,
@@ -347,6 +360,8 @@ export function resolveConfig(config: Config): ResolvedConfig {
     customRisks: guardrailRaw.customRisks,
   });
   const guardrail: GuardrailSpec = {
+    effectOverrides,
+    contextOverflow: guardrailRaw.contextOverflow ?? "truncate",
     enabled: guardrailRaw.enabled ?? true,
     autoOnly: guardrailRaw.autoOnly ?? permission === "auto",
     includeToolContext: guardrailRaw.includeToolContext ?? false,

@@ -28,6 +28,7 @@ function contextComplete(
   return (
     typeof context?.userRequest === "string" &&
     context.userRequest.trim() !== "" &&
+    context.reviewContext?.incomplete !== true &&
     typeof context.workspaceRoot === "string" &&
     context.workspaceRoot.trim() !== "" &&
     typeof context.toolName === "string" &&
