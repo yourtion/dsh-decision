@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning
 follows [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-12-14
+
+### Fixed
+
+- Keep Web review statistics when saving configuration recreates the plugin.
+- Recover verified user instructions for delegated agents and keep the latest request
+  and constraints when review context exceeds its text budget.
+- Skip inapplicable risk questions for known local tools and audit confirmed
+  internal harness calls without a model round trip. Native permissions still apply.
+- Include the tool name and a redacted, bounded argument summary in Decision
+  denial and approval reasons.
+
 ## [0.3.0] - 2026-12-13
 
 ### Added
