@@ -1,14 +1,13 @@
 /// <reference lib="dom" />
 import { useCallback, useEffect, useState } from "react";
-import type { PanelData, PanelConfig } from "./panel.js";
-import type { PanelConnection } from "./provider-panel.js";
 import type { Context } from "@deepseek-ai/cordis";
+import type { PanelConfig, PanelData, PanelProviderEntry } from "./panel.js";
 
 const endpoint = () => new URL("api/dsh-decision", document.baseURI);
 const styles = `
 .dsh-decision{container-type:inline-size;display:grid;gap:16px;font-size:14px;line-height:1.6}
 .dsh-decision .dd-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
-@container (min-width:440px){.dsh-decision .dd-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dsh-decision .dd-grid label:first-child{grid-column:span 2}}
+@container (min-width:440px){.dsh-decision .dd-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dsh-decision .dd-grid label.dd-span{grid-column:span 2}}
 @container (min-width:680px){.dsh-decision .dd-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .dsh-decision label{display:grid;gap:5px;min-width:0}
 .dsh-decision :is(input:not([type=checkbox]),select,button){font:inherit;color:inherit;background:transparent;border:1px solid color-mix(in srgb,currentColor 22%, transparent);border-radius:9px;padding:8px 11px;min-width:0;max-width:100%}
@@ -18,6 +17,7 @@ const styles = `
 .dsh-decision .dd-flex{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .dsh-decision small{font-size:12px;opacity:.78;overflow-wrap:anywhere}
 .dsh-decision .dd-note{padding:10px 14px;border-radius:9px;background:color-mix(in srgb,#f7ae23 16%,transparent)}
+.dsh-decision .dd-box{padding:14px;border-radius:10px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);display:grid;gap:12px}
 .dsh-decision .dd-cards{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(125px,100%),1fr))}
 .dsh-decision .dd-cards>div{padding:12px 14px;border-radius:10px;background:color-mix(in srgb,currentColor 5%, transparent)}
 .dsh-decision b{font-size:21px;display:block;font-variant-numeric:tabular-nums}
@@ -85,125 +85,325 @@ function Stats({ data }: { data: PanelData }) {
   );
 }
 
-function ConnectionFields({
-  connection,
-  revision,
-  refresh,
+function BuiltinProviderEditor({
+  entry,
+  data,
+  isActive,
+  onChanged,
   status,
   setStatus,
 }: {
-  connection: PanelConnection;
-  revision: string;
-  refresh: () => Promise<void>;
+  entry: PanelProviderEntry;
+  data: PanelData;
+  isActive: boolean;
+  onChanged: (message: string) => Promise<void>;
   status: string;
   setStatus: (value: string) => void;
 }) {
-  const [baseUrl, setBaseUrl] = useState(connection.baseUrl);
-  const [model, setModel] = useState(connection.model);
+  const [protocol, setProtocol] = useState(entry.protocol ?? data.protocols[0]?.id ?? "systemone");
+  const [baseUrl, setBaseUrl] = useState(entry.baseUrl ?? "");
+  const [model, setModel] = useState(entry.model ?? "");
   const [apiKey, setApiKey] = useState("");
   const [busy, setBusy] = useState(false);
-  const dirty = baseUrl !== connection.baseUrl || model !== connection.model || apiKey !== "";
-  const { key } = connection;
+
+  const dirty =
+    protocol !== (entry.protocol ?? "") ||
+    baseUrl !== (entry.baseUrl ?? "") ||
+    model !== (entry.model ?? "") ||
+    apiKey !== "";
+  const key = entry.key;
   const source =
-    key.source === "inline"
+    key?.source === "inline"
       ? "内联配置"
-      : key.source === "env"
+      : key?.source === "env"
         ? "环境变量"
-        : key.source === "file"
+        : key?.source === "file"
           ? "宿主凭证库"
-          : key.source;
-  async function submit(kind: "save" | "unset") {
-    const change =
-      kind === "save"
-        ? {
-            kind,
-            baseUrl: baseUrl.trim(),
-            model: model.trim(),
-            ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-          }
-        : { kind };
+          : key?.source;
+
+  async function postAction(payload: Record<string, unknown>, successText: string) {
     setBusy(true);
     setStatus("");
     setApiKey("");
     try {
       const response = await fetch(endpoint(), {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Decision-Revision": revision },
-        body: JSON.stringify({
-          connection: { id: connection.id, revision: connection.revision, ...change },
-        }),
+        headers: { "Content-Type": "application/json", "X-Decision-Revision": data.revision },
+        body: JSON.stringify(payload),
       });
       const result = await response.json();
       if (!response.ok) {
-        setStatus(result.error ?? "无法更新连接。");
-        await refresh();
+        setStatus(result.error ?? "操作失败。");
         return;
       }
-      await refresh();
-      setStatus(result.message ?? (kind === "unset" ? "已删除存储的密钥。" : "连接已保存。"));
+      await onChanged(result.message ?? successText);
     } catch {
-      setStatus("无法确认连接保存结果，请刷新后核对。");
+      setStatus("无法确认保存结果，请刷新后核对。");
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <div className="dd-grid">
-      <label>
-        API 地址
-        <input
-          type="url"
-          value={baseUrl}
-          disabled={!connection.writable || busy}
-          maxLength={2048}
-          onChange={(event) => setBaseUrl(event.target.value)}
-        />
-      </label>
-      <label>
-        模型
-        <input
-          value={model}
-          disabled={!connection.writable || busy}
-          maxLength={256}
-          onChange={(event) => setModel(event.target.value)}
-        />
-      </label>
-      <label>
-        API 密钥
-        <input
-          type="password"
-          autoComplete="new-password"
-          value={apiKey}
-          disabled={!key.writable || busy}
-          maxLength={8192}
-          onChange={(event) => setApiKey(event.target.value)}
-        />
-        <small>
-          {key.configured ? "已配置" : "未配置"}
-          {source ? ` · ${source}` : ""}
-          {key.masked ? ` · ${key.masked}` : ""}
-          {connection.reference ? ` · ${connection.reference}` : ""}
-          {!key.available ? " · 密钥管理不可用" : ""}
-        </small>
-      </label>
+    <div className="dd-box">
+      <div className="dd-grid">
+        <label>
+          协议 · Protocol
+          <select
+            value={protocol}
+            disabled={!data.writable || busy}
+            onChange={(event) => setProtocol(event.target.value)}
+          >
+            {data.protocols.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label} ({p.id})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          API 地址
+          <input
+            type="url"
+            value={baseUrl}
+            disabled={!data.writable || busy}
+            maxLength={2048}
+            onChange={(event) => setBaseUrl(event.target.value)}
+          />
+        </label>
+        <label>
+          模型
+          <input
+            value={model}
+            disabled={!data.writable || busy}
+            maxLength={256}
+            onChange={(event) => setModel(event.target.value)}
+          />
+        </label>
+        <label>
+          API 密钥
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={apiKey}
+            disabled={!key?.writable || busy}
+            maxLength={8192}
+            onChange={(event) => setApiKey(event.target.value)}
+          />
+          <small>
+            {key?.configured ? "已配置" : "未配置"}
+            {source ? ` · ${source}` : ""}
+            {key?.masked ? ` · ${key.masked}` : ""}
+            {key?.reference ? ` · ${key.reference}` : ""}
+            {!key?.available ? " · 密钥管理不可用" : ""}
+          </small>
+        </label>
+      </div>
       <div className="dd-flex">
         <button
           type="button"
-          disabled={busy || !connection.writable || !dirty || !baseUrl.trim() || !model.trim()}
-          onClick={() => void submit("save")}
+          disabled={busy || !data.writable || !dirty || !baseUrl.trim() || !model.trim()}
+          onClick={() =>
+            void postAction(
+              {
+                action: "save-provider",
+                id: entry.id,
+                ...(entry.preset ? { preset: entry.preset } : {}),
+                protocol,
+                baseUrl: baseUrl.trim(),
+                model: model.trim(),
+                ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+              },
+              "连接已保存。",
+            )
+          }
         >
           保存连接
         </button>
-        {key.removable && (
+        {key?.removable && (
           <button
             type="button"
             disabled={busy || !key.writable}
-            onClick={() => void submit("unset")}
+            onClick={() =>
+              void postAction({ action: "unset-key", id: entry.id }, "已删除存储的密钥。")
+            }
           >
             删除已存密钥
           </button>
         )}
+        {!isActive && (
+          <button
+            type="button"
+            disabled={busy || !data.writable}
+            onClick={() =>
+              void postAction({ action: "delete-provider", id: entry.id }, "已删除 Provider。")
+            }
+          >
+            删除 Provider
+          </button>
+        )}
+        <span role="status">{status}</span>
+      </div>
+    </div>
+  );
+}
+
+function AddProviderForm({
+  data,
+  onCreated,
+  onCancel,
+}: {
+  data: PanelData;
+  onCreated: (id: string) => void;
+  onCancel: () => void;
+}) {
+  const firstPreset = data.presets[0];
+  const [presetId, setPresetId] = useState(firstPreset?.id ?? "custom");
+  const [id, setId] = useState(firstPreset?.id ?? "custom-provider");
+  const [protocol, setProtocol] = useState<string>(
+    firstPreset?.protocol ?? data.protocols[0]?.id ?? "systemone",
+  );
+  const [baseUrl, setBaseUrl] = useState(firstPreset?.baseUrl ?? "");
+  const [model, setModel] = useState(firstPreset?.model ?? "");
+  const [apiKey, setApiKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+
+  function applyPreset(nextId: string) {
+    setPresetId(nextId);
+    setStatus("");
+    const preset = data.presets.find((item) => item.id === nextId);
+    if (preset) {
+      setId(preset.id);
+      setProtocol(preset.protocol);
+      setBaseUrl(preset.baseUrl);
+      setModel(preset.model);
+    } else {
+      setId("");
+      setBaseUrl("");
+      setModel("");
+    }
+  }
+
+  async function submit() {
+    setBusy(true);
+    setStatus("");
+    try {
+      const response = await fetch(endpoint(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Decision-Revision": data.revision },
+        body: JSON.stringify({
+          action: "save-provider",
+          id: id.trim(),
+          ...(presetId !== "custom" ? { preset: presetId } : {}),
+          protocol,
+          baseUrl: baseUrl.trim(),
+          model: model.trim(),
+          ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+          activate: true,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        setStatus(result.error ?? "新增 Provider 失败。");
+        return;
+      }
+      onCreated(id.trim());
+    } catch {
+      setStatus("无法确认保存结果，请刷新后核对。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="dd-box">
+      <strong>新增 Provider</strong>
+      <div className="dd-grid">
+        <label>
+          预设模板
+          <select
+            value={presetId}
+            disabled={busy}
+            onChange={(event) => applyPreset(event.target.value)}
+          >
+            {data.presets.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+            <option value="custom">自定义协议接入</option>
+          </select>
+        </label>
+        <label>
+          Provider ID
+          <input
+            value={id}
+            disabled={busy}
+            maxLength={64}
+            placeholder="如 my-openai"
+            onChange={(event) => setId(event.target.value)}
+          />
+        </label>
+        <label>
+          协议 · Protocol
+          <select
+            value={protocol}
+            disabled={busy}
+            onChange={(event) => setProtocol(event.target.value)}
+          >
+            {data.protocols.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label} ({p.id})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          API 地址
+          <input
+            type="url"
+            value={baseUrl}
+            disabled={busy}
+            maxLength={2048}
+            placeholder="https://..."
+            onChange={(event) => setBaseUrl(event.target.value)}
+          />
+        </label>
+        <label>
+          模型
+          <input
+            value={model}
+            disabled={busy}
+            maxLength={256}
+            onChange={(event) => setModel(event.target.value)}
+          />
+        </label>
+        <label>
+          API 密钥
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={apiKey}
+            disabled={!data.credentialsWritable || busy}
+            maxLength={8192}
+            placeholder={data.credentialsWritable ? "可选，支持环境变量" : "密钥管理不可用"}
+            onChange={(event) => setApiKey(event.target.value)}
+          />
+        </label>
+      </div>
+      <div className="dd-flex">
+        <button
+          type="button"
+          className="dd-save"
+          disabled={busy || !data.writable || !id.trim() || !baseUrl.trim() || !model.trim()}
+          onClick={() => void submit()}
+        >
+          {busy ? "正在保存…" : "保存并启用"}
+        </button>
+        <button type="button" disabled={busy} onClick={onCancel}>
+          取消
+        </button>
         <span role="status">{status}</span>
       </div>
     </div>
@@ -217,6 +417,8 @@ function DecisionPanel() {
   const [status, setStatus] = useState(""),
     [busy, setBusy] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState("");
+  const [adding, setAdding] = useState(false);
+
   const refresh = useCallback(async (signal?: AbortSignal) => {
     const res = await fetch(endpoint(), { cache: "no-store", signal });
     if (!res.ok) throw new Error("无法读取插件设置，请检查连接及所有者权限。");
@@ -226,6 +428,7 @@ function DecisionPanel() {
     setRevision((previous) => previous ?? current.revision);
     setDraft((previous) => previous ?? current.config);
   }, []);
+
   useEffect(() => {
     const controller = new AbortController();
     const load = () =>
@@ -239,6 +442,7 @@ function DecisionPanel() {
       clearInterval(timer);
     };
   }, [refresh]);
+
   if (!data || !draft) return <div role="status">{status || "正在读取 Decision 配置…"}</div>;
   const stale = revision !== data.revision;
   const auto = draft.permission === "auto";
@@ -246,11 +450,9 @@ function DecisionPanel() {
     setStatus("");
     setDraft({ ...draft, ...values });
   };
-  const eligible = data.providers.some((p) => p.id === draft.provider && p.binary);
-  const connection = data.connections?.find((item) => item.id === draft.provider);
-  const unregistered = (data.connections ?? []).filter(
-    (item) => !data.providers.some((provider) => provider.binary && provider.id === item.id),
-  );
+  const selectedEntry = data.providers.find((item) => item.id === draft.provider);
+  const eligible = !!selectedEntry && selectedEntry.binary && selectedEntry.registered;
+
   async function save() {
     if (!data || !draft) return;
     setBusy(true);
@@ -276,12 +478,13 @@ function DecisionPanel() {
       setBusy(false);
     }
   }
+
   return (
     <div className="dsh-decision">
       <style>{styles}</style>
       <strong>Decision · 审查配置</strong>
-      <div className="dd-grid">
-        <label>
+      <div className="dd-flex">
+        <label style={{ flex: "1 1 260px" }}>
           判断服务 · Provider
           <select
             value={draft.provider}
@@ -290,37 +493,70 @@ function DecisionPanel() {
               change({ provider: e.target.value });
             }}
           >
-            {!eligible && !connection && (
+            {!selectedEntry && (
               <option disabled value={draft.provider}>
-                {draft.provider} · 不可用
+                {draft.provider} · 未配置
               </option>
             )}
-            {data.providers
-              .filter((p) => p.binary)
-              .map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.id}
-                  {p.model ? " · " + p.model : ""}
-                </option>
-              ))}
-            {unregistered.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.id} · 待配置
+            {data.providers.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.id}
+                {p.model ? " · " + p.model : ""}
+                {p.source === "plugin"
+                  ? " · 扩展包"
+                  : p.key && !p.key.configured
+                    ? " · 未配密钥"
+                    : ""}
               </option>
             ))}
           </select>
         </label>
+        {data.writable && !adding && (
+          <button type="button" onClick={() => setAdding(true)}>
+            + 新增 Provider
+          </button>
+        )}
       </div>
-      {connection && (
-        <ConnectionFields
-          key={`${connection.id}:${connection.revision}`}
-          connection={connection}
-          revision={data.revision}
-          refresh={refresh}
+
+      {adding && (
+        <AddProviderForm
+          data={data}
+          onCancel={() => setAdding(false)}
+          onCreated={async (id) => {
+            setAdding(false);
+            setRevision(undefined);
+            setData(undefined);
+            setDraft(undefined);
+            await refresh();
+            setStatus(`已添加并启用 ${id}。`);
+          }}
+        />
+      )}
+
+      {selectedEntry?.source === "builtin" && !adding && (
+        <BuiltinProviderEditor
+          key={`${selectedEntry.id}:${data.revision}`}
+          entry={selectedEntry}
+          data={data}
+          isActive={selectedEntry.id === data.config.provider}
+          onChanged={async (message) => {
+            setRevision(undefined);
+            setData(undefined);
+            setDraft(undefined);
+            await refresh();
+            setConnectionStatus(message);
+          }}
           status={connectionStatus}
           setStatus={setConnectionStatus}
         />
       )}
+
+      {selectedEntry?.source === "plugin" && !adding && (
+        <div className="dd-note">
+          此 Provider 由外部扩展插件注册（只读），其连接和凭据由对应扩展包管理。
+        </div>
+      )}
+
       <div className="dd-grid">
         <label>
           请求超时（毫秒）

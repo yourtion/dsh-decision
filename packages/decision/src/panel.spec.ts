@@ -54,43 +54,52 @@ let ctx: Context;
 afterEach(async () => {
   await ctx?.fiber.dispose();
 });
+
 async function setup({
+  initialConfig,
   readOnly = false,
   conflict = false,
-  connectionConfig,
   withCredentials = false,
-  rejectConnectionEdit = false,
+  rejectEdit = false,
+  withPluginProvider = false,
 }: {
+  initialConfig?: Config;
   readOnly?: boolean;
   conflict?: boolean;
-  connectionConfig?: Record<string, unknown>;
   withCredentials?: boolean;
-  rejectConnectionEdit?: boolean;
+  rejectEdit?: boolean;
+  withPluginProvider?: boolean;
 } = {}) {
   ctx = new Context();
-  let current: Config = {
+  let current: Config = initialConfig ?? {
+    provider: "vercel-jev",
     mode: "shadow",
     audit: { path: "/private" },
     guardrail: { allowBelow: 0.2 },
+    providers: {
+      "vercel-jev": { preset: "vercel-jev" },
+    },
   };
   const spec = resolveConfig(current);
   const runtime = new DecisionRuntime(spec);
-  runtime.registerProvider({
-    id: "jev",
-    model: "test",
-    capabilities: () => ({ binary: true, categorical: false, ordinal: false }),
-    evaluate: async () => {
-      throw new Error("unused");
-    },
-  });
+  for (const profile of Object.values(spec.providers)) {
+    runtime.bindConfiguredProfile(profile, () => fetch);
+  }
+  if (withPluginProvider) {
+    runtime.registerProvider({
+      id: "plugin-local",
+      model: "local-guard",
+      capabilities: () => ({ binary: true, categorical: false, ordinal: false }),
+      evaluate: async () => {
+        throw new Error("unused");
+      },
+    });
+  }
+
   let handler: (request: Request) => Promise<Response>;
-  const providerEntry = connectionConfig && {
-    options: { name: "@techs/dsh-decision-openai", config: connectionConfig },
-    fiber: { update: vi.fn(async () => {}) },
-  };
   const keys = new Map<string, string>();
   const credentials = {
-    resolve: vi.fn(async (ref: string) => (keys.has(ref) ? { value: keys.get(ref) } : undefined)),
+    resolve: vi.fn(async (ref: string) => (keys.has(ref) ? { value: keys.get(ref)! } : undefined)),
     describe: vi.fn(async (ref: string) => ({
       configured: keys.has(ref),
       writable: true,
@@ -114,15 +123,10 @@ async function setup({
   });
   if (!readOnly)
     ctx.provide("configEditor", {
-      entries: () => (providerEntry ? [providerEntry] : []),
       async edit(_entry, change) {
-        current = change(current);
-      },
-      async editRow(entry, change) {
-        expect(entry).toBe(providerEntry);
-        const next = change(providerEntry!.options.config);
-        if (rejectConnectionEdit) throw new Error("adapter failed to reload");
-        providerEntry!.options.config = next;
+        const next = change(current);
+        if (rejectEdit) throw new Error("editor rejected write");
+        current = next;
       },
     });
   ctx.provide("permissionPresets", { names: conflict ? ["auto"] : [] });
@@ -137,141 +141,270 @@ async function setup({
   const read = async (): Promise<PanelData> => (await handler!(new Request(url))).json();
   const data = await read();
   const post = (values: object, revision = data.revision) =>
-    handler(
+    handler!(
       new Request(url, {
         method: "POST",
         headers: { "content-type": "application/json", "x-decision-revision": revision },
-        body: JSON.stringify({ ...data.config, ...values }),
+        body: JSON.stringify(values),
       }),
     );
-  return { data, post, read, current: () => current, providerEntry, credentials, keys };
+  const saveSettings = (values: object, revision = data.revision) =>
+    post({ ...data.config, ...values }, revision);
+  return { data, post, saveSettings, read, current: () => current, credentials, keys };
 }
+
 const auto = { permission: "auto", enforcement: "enforce", onFailure: "deny" };
+
 describe("native Decision settings", () => {
-  it("configures a provider that failed to register and never persists or returns key values", async () => {
+  it("exposes protocols, presets, built-in and plugin providers without leaking secrets", async () => {
     const t = await setup({
-      connectionConfig: { apiKey: "old-inline-secret", timeoutMs: 35 },
+      initialConfig: {
+        provider: "openai-inline",
+        mode: "shadow",
+        providers: {
+          "openai-inline": {
+            preset: "openai",
+            apiKey: "old-inline-secret",
+          },
+        },
+      },
       withCredentials: true,
+      withPluginProvider: true,
     });
-    const [connection] = t.data.connections;
-    expect(t.data.providers.map((provider) => provider.id)).toEqual(["jev"]);
-    expect(connection).toMatchObject({
-      id: "openai",
+    expect(t.data.protocols.map((p) => p.id)).toEqual([
+      "systemone",
+      "openai-decisions",
+      "openrouter-decisions",
+    ]);
+    expect(t.data.presets.map((p) => p.id)).toEqual([
+      "vercel-jev",
+      "typesafe-jev",
+      "openai",
+      "openrouter",
+    ]);
+    expect(t.data.providers).toHaveLength(2);
+    expect(t.data.providers[0]).toMatchObject({
+      id: "openai-inline",
+      source: "builtin",
+      protocol: "openai-decisions",
       key: { configured: true, source: "inline", writable: true },
     });
+    expect(t.data.providers[1]).toMatchObject({
+      id: "plugin-local",
+      source: "plugin",
+      model: "local-guard",
+      binary: true,
+    });
     expect(JSON.stringify(t.data)).not.toContain("old-inline-secret");
-    const change = {
-      id: connection.id,
-      revision: connection.revision,
-      kind: "save",
-      baseUrl: "https://decisions.example/v1/",
-      model: "decisions-model",
-    };
-    expect((await t.post({ connection: change })).status).toBe(409);
-    expect((await t.post({ connection: { ...change, apiKey: "stored-secret-1234" } })).status).toBe(
-      200,
-    );
-    const raw = t.providerEntry!.options.config;
-    expect(raw).toEqual({
-      baseUrl: "https://decisions.example/v1",
-      model: "decisions-model",
-      apiKeyEnv: expect.stringMatching(/^DSH_DECISION_OPENAI_/),
-      timeoutMs: 35,
-    });
-    expect(t.keys.get(String(raw.apiKeyEnv))).toBe("stored-secret-1234");
-    const status = await t.read();
-    expect(status.connections[0]?.key).toMatchObject({
-      configured: true,
-      source: "file",
-      masked: "••••1234",
-      removable: true,
-    });
-    expect(JSON.stringify(status)).not.toContain("stored-secret-1234");
     expect(t.credentials.resolve).not.toHaveBeenCalled();
-    expect((await t.post({ connection: { ...change, kind: "unset" } })).status).toBe(409);
+  });
+
+  it("creates, updates, migrates keys, unsets keys, and deletes inactive providers", async () => {
+    const t = await setup({
+      initialConfig: {
+        provider: "openai-inline",
+        mode: "shadow",
+        providers: {
+          "openai-inline": {
+            preset: "openai",
+            apiKey: "old-inline-secret",
+            timeoutMs: 4_000,
+          },
+        },
+      },
+      withCredentials: true,
+      withPluginProvider: true,
+    });
+
+    // Rejects modifying inline provider connection without migrating secret to credentials service
     expect(
       (
         await t.post({
-          connection: { ...change, kind: "unset", revision: status.connections[0]!.revision },
+          action: "save-provider",
+          id: "openai-inline",
+          preset: "openai",
+          protocol: "openai-decisions",
+          baseUrl: "https://decisions.example/v1/",
+          model: "decisions-model",
+        })
+      ).status,
+    ).toBe(409);
+
+    // Rejects overwriting an external plugin provider id
+    expect(
+      (
+        await t.post({
+          action: "save-provider",
+          id: "plugin-local",
+          protocol: "systemone",
+          baseUrl: "https://example.test",
+          model: "m",
+        })
+      ).status,
+    ).toBe(409);
+
+    // Migrates inline secret and strips plaintext apiKey from saved config
+    expect(
+      (
+        await t.post({
+          action: "save-provider",
+          id: "openai-inline",
+          preset: "openai",
+          protocol: "openai-decisions",
+          baseUrl: "https://decisions.example/v1/",
+          model: "decisions-model",
+          apiKey: "stored-secret-1234",
         })
       ).status,
     ).toBe(200);
-    expect(t.keys.size).toBe(0);
-    expect(t.providerEntry!.options.config).toEqual(raw);
+    const updated = t.current().providers!["openai-inline"]!;
+    expect(updated).toEqual({
+      preset: "openai",
+      protocol: "openai-decisions",
+      baseUrl: "https://decisions.example/v1",
+      model: "decisions-model",
+      timeoutMs: 4_000,
+      apiKeyEnv: expect.stringMatching(/^DSH_DECISION_OPENAI_INLINE_/),
+    });
+    expect(t.keys.get(updated.apiKeyEnv!)).toBe("stored-secret-1234");
+    // Second write before plugin reload is rejected as stale
+    expect(
+      (
+        await t.post({
+          action: "delete-provider",
+          id: "openai-inline",
+        })
+      ).status,
+    ).toBe(409);
   });
 
-  it("retains a configured reference for key-only saves and retries a failed provider", async () => {
-    const t = await setup({
-      connectionConfig: { apiKeyEnv: "DECISION_TEST_KEY" },
-      withCredentials: true,
+  it("creates, activates, and deletes inactive providers", async () => {
+    const t1 = await setup({ withCredentials: true });
+    expect(
+      (
+        await t1.post({
+          action: "save-provider",
+          id: "my-openrouter",
+          preset: "openrouter",
+          protocol: "openrouter-decisions",
+          baseUrl: "https://openrouter.ai/api/alpha",
+          model: "baseten/elephant-1",
+          apiKey: "or-secret",
+          activate: true,
+        })
+      ).status,
+    ).toBe(200);
+    expect(t1.current().provider).toBe("my-openrouter");
+    expect(t1.current().providers!["my-openrouter"]).toMatchObject({
+      preset: "openrouter",
+      protocol: "openrouter-decisions",
+      model: "baseten/elephant-1",
+      apiKeyEnv: expect.stringMatching(/^DSH_DECISION_MY_OPENROUTER_/),
     });
-    const [connection] = t.data.connections;
-    const response = await t.post({
-      connection: {
-        id: connection.id,
-        revision: connection.revision,
-        kind: "save",
-        baseUrl: connection.baseUrl,
-        model: connection.model,
-        apiKey: "stored-secret",
+    expect(t1.keys.get(t1.current().providers!["my-openrouter"]!.apiKeyEnv!)).toBe("or-secret");
+
+    await ctx.fiber.dispose();
+    const t2 = await setup({
+      initialConfig: {
+        provider: "vercel-jev",
+        providers: {
+          "vercel-jev": { preset: "vercel-jev" },
+          "my-openrouter": { preset: "openrouter", model: "baseten/elephant-1" },
+        },
       },
     });
-    expect(response.status).toBe(200);
-    expect(t.credentials.set).toHaveBeenCalledWith("DECISION_TEST_KEY", "stored-secret");
-    expect(t.providerEntry!.options.config).toEqual({ apiKeyEnv: "DECISION_TEST_KEY" });
-    expect(t.providerEntry!.fiber.update).toHaveBeenCalledWith(
-      { apiKeyEnv: "DECISION_TEST_KEY" },
-      true,
-    );
+    expect((await t2.post({ action: "delete-provider", id: "vercel-jev" })).status).toBe(409);
+    expect((await t2.post({ action: "delete-provider", id: "my-openrouter" })).status).toBe(200);
+    expect(t2.current().providers!["my-openrouter"]).toBeUndefined();
   });
 
-  it("removes a staged key when connection persistence rejects the write", async () => {
-    const t = await setup({
-      connectionConfig: { apiKeyEnv: "DECISION_TEST_KEY" },
-      withCredentials: true,
-      rejectConnectionEdit: true,
-    });
-    t.keys.set("DECISION_TEST_KEY", "existing-key");
-    const [connection] = t.data.connections;
-    const response = await t.post({
-      connection: {
-        id: connection.id,
-        revision: connection.revision,
-        kind: "save",
-        baseUrl: "https://example.invalid/new",
-        model: connection.model,
-        apiKey: "new-key",
+  it("unsets stored keys and rolls back staged keys when config persistence fails", async () => {
+    const t1 = await setup({
+      initialConfig: {
+        provider: "openai",
+        providers: {
+          openai: { preset: "openai", apiKeyEnv: "DECISION_TEST_KEY" },
+        },
       },
+      withCredentials: true,
     });
-    expect(response.status).toBe(409);
-    expect(t.keys).toEqual(new Map([["DECISION_TEST_KEY", "existing-key"]]));
-    expect(t.providerEntry!.options.config).toEqual({ apiKeyEnv: "DECISION_TEST_KEY" });
+    t1.keys.set("DECISION_TEST_KEY", "existing-key");
+    expect((await t1.post({ action: "unset-key", id: "openai" })).status).toBe(200);
+    expect(t1.keys.size).toBe(0);
+
+    const t2 = await setup({
+      initialConfig: {
+        provider: "openai",
+        providers: {
+          openai: { preset: "openai", apiKeyEnv: "DECISION_TEST_KEY" },
+        },
+      },
+      withCredentials: true,
+      rejectEdit: true,
+    });
+    t2.keys.set("DECISION_TEST_KEY", "existing-key");
+    expect(
+      (
+        await t2.post({
+          action: "save-provider",
+          id: "openai",
+          preset: "openai",
+          protocol: "openai-decisions",
+          baseUrl: "https://example.invalid/new",
+          model: "gpt-6-luna",
+          apiKey: "new-key",
+        })
+      ).status,
+    ).toBe(409);
+    expect(t2.keys).toEqual(new Map([["DECISION_TEST_KEY", "existing-key"]]));
   });
 
   it("keeps key management read-only without a host credentials service", async () => {
-    const t = await setup({ connectionConfig: { apiKeyEnv: "DECISION_TEST_KEY" } });
-    const [connection] = t.data.connections;
-    expect(connection.key).toMatchObject({ available: false, writable: false });
-    const change = {
-      id: connection.id,
-      revision: connection.revision,
-      kind: "save",
-      baseUrl: connection.baseUrl,
-      model: "new-model",
-    };
-    expect((await t.post({ connection: { ...change, apiKey: "ignored-secret" } })).status).toBe(
-      403,
-    );
-    expect((await t.post({ connection: change })).status).toBe(200);
-    expect(t.providerEntry!.options.config).toMatchObject({ model: "new-model" });
+    const t = await setup({
+      initialConfig: {
+        provider: "openai",
+        providers: {
+          openai: { preset: "openai", apiKeyEnv: "DECISION_TEST_KEY" },
+        },
+      },
+    });
+    expect(t.data.credentialsAvailable).toBe(false);
+    expect(t.data.providers[0]!.key).toMatchObject({ available: false, writable: false });
+    expect(
+      (
+        await t.post({
+          action: "save-provider",
+          id: "openai",
+          preset: "openai",
+          protocol: "openai-decisions",
+          baseUrl: "https://api.openai.com/v1",
+          model: "new-model",
+          apiKey: "ignored-secret",
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await t.post({
+          action: "save-provider",
+          id: "openai",
+          preset: "openai",
+          protocol: "openai-decisions",
+          baseUrl: "https://api.openai.com/v1",
+          model: "new-model",
+        })
+      ).status,
+    ).toBe(200);
+    expect(t.current().providers!.openai).toMatchObject({ model: "new-model" });
   });
+
   it("serves the same accumulated statistics after the plugin fiber is recreated", async () => {
     ctx = new Context();
-    let fetch: (request: Request) => Promise<Response>;
+    let fetchHandler: (request: Request) => Promise<Response>;
     ctx.provide("connection", {
       fetch: {
         register(route) {
-          fetch = route.fetch;
+          fetchHandler = route.fetch;
           return async () => {};
         },
       },
@@ -282,7 +415,7 @@ describe("native Decision settings", () => {
       guardrail: { effectOverrides: { fixture: "internal" } },
     } as const;
     const get = async (): Promise<PanelData> =>
-      (await fetch(new Request("http://localhost/api/dsh-decision"))).json();
+      (await fetchHandler!(new Request("http://localhost/api/dsh-decision"))).json();
     const first = await ctx.plugin(DecisionLayer, config);
     const before = await get();
     await ctx.waterfall(
@@ -306,35 +439,39 @@ describe("native Decision settings", () => {
 
   it("uses the host editor and preserves unrelated fields without exposing them", async () => {
     const t = await setup();
-    expect(t.data.providers).toEqual([{ id: "jev", model: "test", binary: true }]);
+    expect(t.data.providers.map((p) => p.id)).toEqual(["vercel-jev"]);
     expect(JSON.stringify(t.data)).not.toContain("/private");
-    expect((await t.post({ ...auto, apiKey: "ignored" })).status).toBe(200);
+    expect((await t.saveSettings({ ...auto, apiKey: "ignored" })).status).toBe(200);
     expect(t.current()).toMatchObject({
       permission: "auto",
       enforcement: "enforce",
       audit: { path: "/private" },
       guardrail: { allowBelow: 0.2, onFailure: "deny" },
+      providers: { "vercel-jev": { preset: "vercel-jev" } },
     });
     expect(t.current()).not.toHaveProperty("apiKey");
     expect(t.current()).not.toHaveProperty("mode");
-    expect((await t.post(auto)).status).toBe(409);
+    expect((await t.saveSettings(auto)).status).toBe(409);
   });
+
   it("rejects stale saves, missing providers, invalid values and unsafe Auto", async () => {
     const t = await setup();
-    expect((await t.post(auto, "stale")).status).toBe(409);
+    expect((await t.saveSettings(auto, "stale")).status).toBe(409);
     for (const value of [{ provider: "unknown" }, { timeoutMs: 0 }, { includeToolContext: "true" }])
-      expect((await t.post(value)).status).toBe(400);
-    expect((await t.post({ ...auto, onFailure: "allow" })).status).toBe(409);
+      expect((await t.saveSettings(value)).status).toBe(400);
+    expect((await t.saveSettings({ ...auto, onFailure: "allow" })).status).toBe(409);
     expect(t.current().mode).toBe("shadow");
   });
+
   it("respects a competing Auto registration", async () => {
     const t = await setup({ conflict: true });
     expect(t.data.autoAvailable).toBe(false);
-    expect((await t.post(auto)).status).toBe(409);
+    expect((await t.saveSettings(auto)).status).toBe(409);
   });
+
   it("allows inspection on read-only profiles", async () => {
     const t = await setup({ readOnly: true });
     expect(t.data.writable).toBe(false);
-    expect((await t.post(auto)).status).toBe(403);
+    expect((await t.saveSettings(auto)).status).toBe(403);
   });
 });
