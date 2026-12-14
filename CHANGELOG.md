@@ -4,6 +4,40 @@ All notable changes to this project are documented in this file. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning
 follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-14
+
+### Added
+
+- Built-in judgment protocols (`systemone`, `openai-decisions`, `openrouter-decisions`)
+  and presets (`vercel-jev`, `typesafe-jev`, `openai`, `openrouter`) directly in
+  `@techs/dsh-decision` and its host-neutral `./kernel` export.
+- Multi-instance `providers` configuration in `@techs/dsh-decision`, allowing
+  named preset or custom protocol endpoints (with custom URL, model, headers,
+  and credentials) without per-vendor adapter packages.
+- External `ctx.decision.registerProtocol()` seam alongside `registerProvider()`
+  for extending custom HTTP protocols while reusing the core UI and host
+  credential storage.
+
+### Changed
+
+- Rebuilt the dsh Web plugin panel to manage built-in providers and presets
+  directly on `@techs/dsh-decision` using the host credential service, and
+  allow clean startup in `shadow` mode before an API key is configured.
+- Simplified `@techs/pi-decision` to depend only on `@techs/dsh-decision` and
+  unified its provider configuration under `PI_DECISION_PROVIDER`,
+  `PI_DECISION_PROTOCOL`, `PI_DECISION_BASE_URL`, `PI_DECISION_MODEL`,
+  `PI_DECISION_API_KEY`, and `PI_DECISION_TIMEOUT_MS`.
+- Moved the threshold evaluation and OpenRouter verification scripts to the
+  protocol-agnostic top-level `eval/` directory.
+
+### Removed
+
+- Removed `@techs/dsh-decision-jev`, `@techs/dsh-decision-openai`, and
+  `@techs/dsh-decision-openrouter`.
+- Removed the legacy v1 `DecisionAdapter` / `registerAdapter()` compatibility
+  layer and vendor-specific Pi environment variables (`PI_DECISION_JEV_BACKEND`,
+  `PI_DECISION_OPENAI_*`, `PI_DECISION_OPENROUTER_*`).
+
 ## [0.3.2] - 2026-12-14
 
 ### Added
