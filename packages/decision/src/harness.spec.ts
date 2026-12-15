@@ -11,6 +11,7 @@ import type { JudgmentProvider, JudgmentResult } from "./judgment.js";
 import { approvalPolicyVersion } from "./policy/approval.js";
 import { resolveConfig } from "./config.js";
 import { GUARDRAIL_RISKS } from "./policy/risk.js";
+import type { DecisionTraceRecord } from "./trace/trace.js";
 
 const agent = {} as Agent;
 const signal = new AbortController().signal;
@@ -707,6 +708,127 @@ describe("DSH event seam integration", () => {
       expect(lines).toHaveLength(1);
       expect(JSON.parse(lines[0]!).action).toBe("deny");
       await rm(dir, { recursive: true, force: true });
+    } finally {
+      await ctx.fiber.dispose();
+    }
+  });
+
+  it("reviewPolicy: log lets review-band verdicts proceed and records the applied action", async () => {
+    const events: DecisionTraceRecord[] = [];
+    const ctx = await layer(
+      { mode: "enforce", audit: { enabled: false }, guardrail: { reviewPolicy: "log" } },
+      {
+        id: "jev",
+        model: "test-model",
+        capabilities: () => ({ binary: true, categorical: false, ordinal: false }),
+        evaluate: async (request) => ({
+          provider: "jev",
+          model: "test-model",
+          answers: Object.fromEntries(
+            Object.keys(request.questions).map((risk) => [
+              risk,
+              { kind: "binary", probability: risk === "destructive" ? 0.5 : 0.01 },
+            ]),
+          ),
+        }),
+      },
+    );
+    try {
+      ctx.on("decision/trace", (record) => {
+        events.push(record);
+      });
+      const decision = await ctx.waterfall(
+        "tools/pre-execute",
+        { name: "bash", arguments: { command: "rm -rf ./build" }, signal },
+        async () => ({ kind: "allow" }),
+      );
+      expect(decision.kind).toBe("allow");
+      await vi.waitFor(() => expect(events.length).toBe(1), { timeout: 5_000 });
+      expect(events[0]).toMatchObject({
+        seam: "guardrail",
+        action: "review",
+        applied: "allow",
+        driver: "destructive",
+      });
+      expect(events[0]?.policyVersion).toMatch(/:review-log$/);
+    } finally {
+      await ctx.fiber.dispose();
+    }
+  });
+
+  it("reviewPolicy: log keeps the host's own ask and onFailure: ask intact", async () => {
+    for (const scenario of ["native-ask", "on-failure-ask"] as const) {
+      const ctx = await layer(
+        {
+          mode: "enforce",
+          audit: { enabled: false },
+          guardrail: {
+            reviewPolicy: "log",
+            onFailure: scenario === "on-failure-ask" ? "ask" : "allow",
+          },
+        },
+        {
+          id: "jev",
+          capabilities: () => ({ binary: true, categorical: false, ordinal: false }),
+          evaluate: async (request) => {
+            if (scenario === "on-failure-ask") throw new Error("provider unavailable");
+            return {
+              provider: "jev",
+              answers: Object.fromEntries(
+                Object.keys(request.questions).map((risk) => [
+                  risk,
+                  { kind: "binary", probability: 0.01 },
+                ]),
+              ),
+            };
+          },
+        },
+      );
+      try {
+        const decision = await ctx.waterfall(
+          "tools/pre-execute",
+          { name: "bash", arguments: { command: "git push" }, signal },
+          async () =>
+            scenario === "native-ask"
+              ? { kind: "ask", reason: "native policy" }
+              : { kind: "allow" },
+        );
+        expect(decision.kind).toBe("ask");
+      } finally {
+        await ctx.fiber.dispose();
+      }
+    }
+  });
+
+  it("keeps toolEffect and policyVersion on guardrail failure records", async () => {
+    const events: DecisionTraceRecord[] = [];
+    const ctx = await layer(
+      { mode: "enforce", audit: { enabled: false } },
+      {
+        id: "jev",
+        capabilities: () => ({ binary: true, categorical: false, ordinal: false }),
+        evaluate: async () => {
+          throw new Error("provider unavailable");
+        },
+      },
+    );
+    try {
+      ctx.on("decision/trace", (record) => {
+        events.push(record);
+      });
+      await ctx.waterfall(
+        "tools/pre-execute",
+        { name: "bash", arguments: { command: "rm -rf /" }, signal },
+        async () => ({ kind: "allow" }),
+      );
+      await vi.waitFor(() => expect(events.length).toBe(1), { timeout: 5_000 });
+      expect(events[0]).toMatchObject({
+        seam: "guardrail",
+        action: "error",
+        errorKind: "unknown",
+        toolEffect: "execute",
+        policyVersion: expect.stringContaining("guardrail-v3.0.0-experimental"),
+      });
     } finally {
       await ctx.fiber.dispose();
     }

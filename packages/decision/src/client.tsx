@@ -610,6 +610,19 @@ function DecisionPanel() {
             {!auto && <option value="allow">继续后续检查</option>}
           </select>
         </label>
+        <label>
+          复核带处理
+          <select
+            disabled={draft.enforcement === "shadow"}
+            value={draft.reviewPolicy}
+            onChange={(e) =>
+              change({ reviewPolicy: e.target.value as PanelConfig["reviewPolicy"] })
+            }
+          >
+            <option value="block">阻断 · 交人工审批（Auto 下拒绝）</option>
+            <option value="log">仅记录 · 照常执行</option>
+          </select>
+        </label>
       </div>
       <label className="dd-flex">
         <input
@@ -619,6 +632,12 @@ function DecisionPanel() {
         />
         向判断服务附带工具 Schema 和近期成功调用参数
       </label>
+      {draft.reviewPolicy === "log" && draft.enforcement === "enforce" && (
+        <div className="dd-note">
+          复核带只写入审计（action: review, applied: allow），不再阻断；只有各维度的拒绝线会拦截。
+          适用于无人值守但保留硬底线的场景，请先用 Shadow 验证拒绝线的精度。
+        </div>
+      )}
       {!data.autoAvailable && (
         <div className="dd-note">Auto 不可用。请关闭官方 Auto Review 并确认权限服务已加载。</div>
       )}

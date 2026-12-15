@@ -18,8 +18,11 @@ import { installPanel, sharedReviewStats } from "./panel.js";
 import { installAuto } from "./auto.js";
 import { DecisionRuntime } from "./service.js";
 import {
+  mergeJudgmentResults,
   prepareGuardrailRequest,
+  providerTruncated,
   decideGuardrail,
+  splitGuardrailRequest,
   type ToolDecisionContext,
 } from "./seams/guardrail.js";
 import { buildRoutingRequest, decideRouting } from "./seams/routing.js";
@@ -40,7 +43,8 @@ import {
   type TraceSeam,
   type TraceSink,
 } from "./trace/trace.js";
-import type { JudgmentProvider } from "./judgment.js";
+import type { JudgmentProvider, JudgmentRequest, JudgmentResult } from "./judgment.js";
+import { ContextTruncatedError } from "./types.js";
 import { createDshCredentialFetch } from "./dsh-credentials.js";
 import type { JudgmentProtocol } from "./protocols/index.js";
 
@@ -56,10 +60,11 @@ export type {
   RouteConfig,
   PrivacyConfig,
   AuditConfig,
+  ReviewPolicy,
 } from "./config.js";
 export { DecisionRuntime } from "./service.js";
 export type { ProtocolSummary, ProviderSummary } from "./service.js";
-export { DecisionError, ProviderValidationError } from "./types.js";
+export { ContextTruncatedError, DecisionError, ProviderValidationError } from "./types.js";
 export type { DecisionState } from "./types.js";
 export { validateJudgmentRequest, validateJudgmentResult } from "./judgment-validation.js";
 export {
@@ -315,6 +320,7 @@ export default class DecisionLayer extends Service {
         ? reviewMessages(session, this.#stepContexts.current(agent)?.messages ?? [], {
             getSession: (id) => this.ctx.get("sessions")?.get?.(id),
             contextOverflow: this.#spec.guardrail.contextOverflow,
+            contextBudgetTokens: this.#spec.guardrail.contextBudgetTokens,
           })
         : {};
     const directory: WorkingDirectoryService | undefined = this.ctx.get("workingDirectory");
@@ -367,11 +373,38 @@ export default class DecisionLayer extends Service {
     return !!agent?.session && presets?.current(agent.session) === "auto";
   }
 
+  /**
+   * Evaluate one prepared guardrail request. With `splitScopeState`, the action
+   * dimensions are asked against the action alone and scopeViolation in a second
+   * call that also carries the request. A provider that reports usage at its
+   * per-question cap silently truncated the state, so the review fails closed.
+   */
+  async #judge(request: JudgmentRequest, signal: AbortSignal): Promise<JudgmentResult> {
+    const { splitScopeState, providerTokenCap } = this.#spec.guardrail;
+    if (Object.keys(request.questions).length === 0) {
+      return { provider: this.#spec.provider, answers: {} };
+    }
+    const evaluate = async (part: JudgmentRequest): Promise<JudgmentResult> => {
+      const result = await this.decision.evaluate(part, signal);
+      if (providerTruncated(part, result, providerTokenCap)) {
+        throw new ContextTruncatedError(
+          `dsh-decision: provider truncated the review context (${result.usage?.inputTokens} input tokens ≥ ${providerTokenCap} × ${Object.keys(part.questions).length} questions); the pending action may not have been seen.`,
+        );
+      }
+      return result;
+    };
+    const split = splitScopeState ? splitGuardrailRequest(request) : undefined;
+    return split
+      ? mergeJudgmentResults(await evaluate(split.action), await evaluate(split.scope))
+      : evaluate(request);
+  }
+
   async #applyGuardrail(
     exec: ToolExecution,
     action: "allow" | "deny" | "review",
     reason: string | undefined,
     next: () => Promise<PreToolDecision>,
+    logReview = false,
   ): Promise<PreToolDecision> {
     if (exec.signal.aborted) return { kind: "cancel" };
     if (action === "deny") {
@@ -379,6 +412,12 @@ export default class DecisionLayer extends Service {
         kind: "deny",
         reason: `${reason ?? "decision-layer: denied."} · ${summarizeToolCall(exec)}`,
       };
+    }
+    // reviewPolicy: log keeps the verdict in the audit trail but lets the host's
+    // own policy decide; only denyAt blocks under this stance.
+    if (action === "review" && logReview) {
+      this.ctx.logger.info(`decision: review verdict for ${exec.name} logged (reviewPolicy: log).`);
+      return next();
     }
     // Preserve downstream denials, cancellations and localized asks. Even if a
     // different ask wins, this call must not be answered by our machine seam.
@@ -406,11 +445,12 @@ export default class DecisionLayer extends Service {
     if (exec.signal.aborted) return next();
     const sessionId = exec.agent?.id;
     const base = { tool: exec.name, ...(sessionId === undefined ? {} : { sessionId }) };
+    // Classified before any provider work so failure records still name the effect.
+    const effect = classifyToolEffect(exec, guardrail.effectOverrides, (call) =>
+      isLocalDelegation(this.ctx, call),
+    );
     const evaluate = async () => {
       if (spec.permission !== "auto" && guardrail.autoOnly && !this.#isAuto(exec.agent)) return;
-      const effect = classifyToolEffect(exec, guardrail.effectOverrides, (call) =>
-        isLocalDelegation(this.ctx, call),
-      );
       if (effect === "internal") {
         this.#audit("guardrail", {
           ...base,
@@ -442,19 +482,21 @@ export default class DecisionLayer extends Service {
       // Capture the context now, then let the native pipeline start before
       // doing provider work in shadow mode.
       if (spec.mode === "shadow") await Promise.resolve();
-      const result =
-        Object.keys(prepared.request.questions).length === 0
-          ? { provider: spec.provider, answers: {} }
-          : await this.decision.evaluate(prepared.request, signal);
+      const result = await this.#judge(prepared.request, signal);
       const verdict = decideGuardrail(result, guardrail, prepared);
       this.#audit("guardrail", {
         ...base,
         action: verdict.action,
+        ...(verdict.action === "review" &&
+        guardrail.reviewPolicy === "log" &&
+        spec.mode === "enforce"
+          ? { applied: "allow" }
+          : {}),
         durationMs: Math.round(performance.now() - start),
         toolEffect: effect,
         ...(verdict.driver ? { driver: verdict.driver } : {}),
         ...(prepared.scopeUnknownReason ? { scopeUnknownReason: prepared.scopeUnknownReason } : {}),
-        policyVersion: verdict.policyVersion,
+        policyVersion: guardrail.policyVersion,
         judgments: {
           ...binaryJudgments(result),
           ...Object.fromEntries((prepared.inapplicableRisks ?? []).map((key) => [key, 0])),
@@ -469,6 +511,8 @@ export default class DecisionLayer extends Service {
         ...base,
         action: "error",
         errorKind,
+        toolEffect: effect,
+        policyVersion: guardrail.policyVersion,
         durationMs: Math.round(performance.now() - start),
       });
       this.ctx.logger.warn(
@@ -502,7 +546,15 @@ export default class DecisionLayer extends Service {
       );
     }
     if (signal.aborted) return { kind: "cancel" };
-    return verdict ? this.#applyGuardrail(exec, verdict.action, verdict.reason, next) : next();
+    return verdict
+      ? this.#applyGuardrail(
+          exec,
+          verdict.action,
+          verdict.reason,
+          next,
+          guardrail.reviewPolicy === "log",
+        )
+      : next();
   }
 
   #installRouting(): void {

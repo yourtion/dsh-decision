@@ -4,6 +4,32 @@ All notable changes to this project are documented in this file. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning
 follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] - 2026-12-15
+
+### Added
+
+- Opt-in guardrail context controls calibrated on local System One models:
+  `guardrail.splitScopeState` judges the action dimensions against
+  `{sourcePolicy, tool, arguments}` only and asks `scopeViolation` in a second
+  call; `guardrail.contextBudgetTokens` budgets the review transcript in
+  estimated tokens; `guardrail.providerTokenCap` detects silent provider-side
+  truncation and fails closed through `onFailure` (`ContextTruncatedError`).
+  Both protocol calls are merged with `mergeJudgmentResults` from `./kernel`.
+- Eval tooling for context strategies: `pnpm run eval:context`
+  (`eval/context-strategies.mjs`, paired fixtures, prompt sets, model profiles,
+  fine-tune export) and `pnpm run eval:mine` (`eval/mine-sessions.mjs`) for
+  redacted real-call fixtures from local DSH sessions. Findings and numbers are
+  in `docs/eval-context-strategies.md`.
+- `guardrail.reviewPolicy` (`block` | `log`): `log` keeps review-band verdicts in
+  the audit trail (`action: review`, `applied: allow`) but lets the call proceed,
+  so only `denyAt` blocks. Exposed as「复核带处理」in the dsh plugin panel.
+  `policyVersion` carries a `:review-log` suffix so audit records stay distinct.
+
+### Fixed
+
+- Guardrail failure audit records now include `toolEffect` and `policyVersion`,
+  matching evaluated records.
+
 ## [0.4.0] - 2026-12-14
 
 ### Added

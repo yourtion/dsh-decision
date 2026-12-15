@@ -116,6 +116,7 @@ function fields(spec: ResolvedConfig) {
     permission: spec.permission,
     enforcement: spec.enforcement,
     onFailure: spec.guardrail.onFailure,
+    reviewPolicy: spec.guardrail.reviewPolicy,
     includeToolContext: spec.guardrail.includeToolContext ?? false,
   };
 }
@@ -206,6 +207,7 @@ function update(current: Config, values: PanelConfig): Config {
       ...current.guardrail,
       includeToolContext: values.includeToolContext,
       onFailure: values.onFailure,
+      reviewPolicy: values.reviewPolicy,
     },
   };
   // The legacy mode is an alias. Explicit machine approval must follow mode changes.
@@ -508,6 +510,7 @@ export function installPanel(
               !["auto", "native", "machine"].includes(v.permission) ||
               !["enforce", "shadow"].includes(v.enforcement) ||
               !["ask", "deny", "allow"].includes(v.onFailure) ||
+              !["block", "log"].includes(v.reviewPolicy ?? "block") ||
               !Number.isSafeInteger(v.timeoutMs) ||
               v.timeoutMs < 1 ||
               v.timeoutMs > 2147483647 ||

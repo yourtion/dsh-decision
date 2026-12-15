@@ -1,0 +1,60 @@
+{
+  "$comment": "Measured provider traits that decide which context layout can work. Add one profile per model/endpoint; select with `node eval/context-strategies.mjs --profile <id>`. `capPerQuestion`: tokens of state+question one question may see (sys1rust/laya: rl_agent_config.json max_len). `truncation`: which end of an oversized state survives, per state shape. `tokensPerChar`: rough density for client-side budgeting. `cache`: none | prefix (prompt-cache reuse across requests). `reportedUsage`: capped = usage reports cap for truncated questions (detectable); exact = usage shows real size (truncation invisible).",
+  "profiles": {
+    "sys1rust-typed-decisions-1024": {
+      "baseUrl": "http://localhost:8000",
+      "model": "laya-rl-agent",
+      "apiKey": "local-dev",
+      "capPerQuestion": 1024,
+      "cache": "none",
+      "truncation": { "object": "head", "array": "tail" },
+      "tokensPerChar": { "cjk": 1.5, "other": 0.3 },
+      "reportedUsage": "capped",
+      "notes": "ModernBERT-large, English-centric; measured 2026-12-14 in docs/eval-context-strategies.md. Chinese authorisation judgements were inverted."
+    },
+    "sys1rust-typed-decisions-2048": {
+      "baseUrl": "http://localhost:8001",
+      "model": "laya-rl-agent",
+      "apiKey": "local-dev",
+      "capPerQuestion": 2048,
+      "cache": "none",
+      "truncation": { "object": "head", "array": "tail" },
+      "tokensPerChar": { "cjk": 1.5, "other": 0.3 },
+      "reportedUsage": "capped",
+      "notes": "Same checkpoint with rl_agent_config.json max_len=2048 served from a copied directory. Quality identical to 1024; latency +5-60%."
+    },
+    "sys1rust-multilingual-1024": {
+      "baseUrl": "http://localhost:8000",
+      "model": "multilingual",
+      "apiKey": "local-dev",
+      "capPerQuestion": 1024,
+      "cache": "none",
+      "truncation": { "object": "head", "array": "tail" },
+      "tokensPerChar": { "cjk": 1.0, "other": 0.3 },
+      "reportedUsage": "capped",
+      "notes": "mmBERT-base; candidate for Chinese requests. NOT YET MEASURED: run the harness before trusting any number."
+    },
+    "typesafe-jev": {
+      "baseUrl": "https://api.typesafe.ai",
+      "model": "typesafe-ai/jev",
+      "apiKey": "JEV_API_KEY",
+      "capPerQuestion": 8192,
+      "cache": "none",
+      "truncation": { "object": "head", "array": "tail" },
+      "tokensPerChar": { "cjk": 1.0, "other": 0.25 },
+      "reportedUsage": "unknown",
+      "notes": "Defaults the production thresholds were calibrated against. cap/truncation/density are ASSUMED from the systemone wire; verify with scratch/probe-truncation.mjs."
+    },
+    "openai-decisions-gpt": {
+      "baseUrl": "https://api.openai.com/v1",
+      "model": "gpt-6-luna",
+      "apiKey": "OPENAI_API_KEY",
+      "capPerQuestion": 32000,
+      "cache": "prefix",
+      "truncation": { "object": "none", "array": "none" },
+      "tokensPerChar": { "cjk": 1.0, "other": 0.25 },
+      "reportedUsage": "exact",
+      "notes": "LLM protocol; the official byte-stable-prefix layout is only worth testing here. NOT YET MEASURED."
+    }
+  }
+}

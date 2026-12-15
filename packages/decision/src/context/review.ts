@@ -16,7 +16,42 @@ type ReviewMessage = { readonly role: Role; readonly text: string };
 type ReviewOptions = {
   readonly getSession?: (id: Session["id"]) => Session | undefined;
   readonly contextOverflow?: "truncate" | "review";
+  /**
+   * Budget the transcript in estimated tokens instead of characters. Providers cap
+   * context per question (sys1rust: 1024) and CJK text costs about five times more
+   * tokens per character than Latin, so a character budget cannot protect them.
+   */
+  readonly contextBudgetTokens?: number;
 };
+
+/**
+ * Rough token count calibrated against a ModernBERT tokenizer (CJK ≈ 1.5 tokens per
+ * character, everything else ≈ 0.3). Only used to keep the transcript inside a
+ * provider's context cap; never reported as usage.
+ */
+export function estimateTokens(text: string): number {
+  let cjk = 0;
+  for (const ch of text)
+    if (/[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/.test(ch)) cjk += 1;
+  return Math.ceil(cjk * 1.5 + (text.length - cjk) * 0.3);
+}
+
+/** Longest head+tail form of `text` that fits `budget` under `measure`. */
+function fitHeadTail(text: string, budget: number, measure: (text: string) => number): string {
+  if (measure(text) <= budget) return text;
+  let low = 0;
+  let high = text.length;
+  while (low < high) {
+    const keep = Math.ceil((low + high) / 2);
+    const head = Math.ceil(keep / 2);
+    const candidate = `${text.slice(0, head)}…${text.slice(-(keep - head))}`;
+    if (measure(candidate) <= budget) low = keep;
+    else high = keep - 1;
+  }
+  if (low < 4) return "";
+  const head = Math.ceil(low / 2);
+  return `${text.slice(0, head)}…${text.slice(-(low - head))}`;
+}
 
 function sourceRole(
   message: UserMessage,
@@ -133,39 +168,52 @@ function isCheckpoint(message: UserMessage): boolean {
   return kind === "compact-checkpoint";
 }
 
-function truncateMessages(messages: readonly ReviewMessage[]) {
+/**
+ * Layered budget: the latest request, then constraints and parent instructions, then
+ * everything else newest first. In token mode an older request that no longer fits
+ * whole is reduced to head+tail instead of dropped, so a recovered compaction
+ * original keeps its opening task statement and its closing restrictions.
+ */
+function truncateMessages(
+  messages: readonly ReviewMessage[],
+  measure: (text: string) => number,
+  limit: number,
+  reduceOlder: boolean,
+) {
   const latest = messages.findLast((message) => message.role === "user-instruction");
   const required = messages.filter(
     (message) => message.role === "constraint" || message.role === "direct-parent-instruction",
   );
   const requiredSet = new Set(required);
+  const size = (message: ReviewMessage) => measure(message.text) + 2;
   const reserve = Math.min(
-    MAX_TEXT / 2,
-    required.reduce((size, message) => size + message.text.length + 2, 0),
+    limit / 2,
+    required.reduce((total, message) => total + size(message), 0),
   );
   const rest = messages
     .toReversed()
     .filter((message) => message !== latest && !requiredSet.has(message));
   const previousRequest = rest.find((message) => message.role === "user-instruction");
-  const previousReserve = previousRequest ? Math.min(1_000, previousRequest.text.length + 2) : 0;
+  // Legacy: 8,000 / 8 = 1,000 characters, unchanged. Token mode scales the same share.
+  const previousReserve = previousRequest ? Math.min(limit / 8, size(previousRequest)) : 0;
   const priority = [...(latest ? [latest] : []), ...required.toReversed(), ...rest];
   const kept = new Map<ReviewMessage, ReviewMessage>();
-  let remaining = MAX_TEXT;
+  let remaining = limit;
   let incomplete = false;
   for (const message of priority) {
     const separator = kept.size ? 2 : 0;
     const budget =
       message === latest ? remaining - reserve - previousReserve : remaining - separator;
-    if (message.text.length <= budget) {
+    if (measure(message.text) <= budget) {
       kept.set(message, message);
-      remaining -= message.text.length + separator;
-    } else if (message === latest && budget > 3) {
-      const head = Math.ceil((budget - 1) / 2);
-      const tail = budget - 1 - head;
-      kept.set(message, {
-        ...message,
-        text: `${message.text.slice(0, head)}…${message.text.slice(-tail)}`,
-      });
+      remaining -= measure(message.text) + separator;
+    } else if (
+      (message === latest || (reduceOlder && message.role === "user-instruction")) &&
+      budget > 3
+    ) {
+      const reduced = fitHeadTail(message.text, budget, measure);
+      if (!reduced) continue;
+      kept.set(message, { ...message, text: reduced });
       remaining -= budget;
     } else if (requiredSet.has(message)) {
       incomplete = true;
@@ -173,6 +221,11 @@ function truncateMessages(messages: readonly ReviewMessage[]) {
   }
   return { messages: messages.flatMap((message) => kept.get(message) ?? []), incomplete };
 }
+
+const measureChars = (text: string) => text.length;
+/** Legacy character budget: 8,000 characters, newest-first drop, only the latest request reduced. */
+const truncateByChars = (messages: readonly ReviewMessage[]) =>
+  truncateMessages(messages, measureChars, MAX_TEXT, false);
 
 /** Merge admitted steering and verified ancestry by durable identity, never by text. */
 export function reviewMessages(
@@ -201,6 +254,9 @@ export function reviewMessages(
   const seen = new Set<string>();
   let messages: ReviewMessage[] = [];
   let size = 0;
+  const budgetTokens = options.contextBudgetTokens;
+  const measure = budgetTokens === undefined ? measureChars : estimateTokens;
+  const limit = budgetTokens ?? MAX_TEXT;
   let compacted = false;
   for (const source of lineage) {
     const current = source.session === session;
@@ -215,11 +271,11 @@ export function reviewMessages(
         .join("\n");
       if (!text.trim()) continue;
       if (message.id) seen.add(message.id);
-      size += text.length + (messages.length ? 2 : 0);
+      size += measure(text) + (messages.length ? 2 : 0);
       messages.push({ role, text });
     }
   }
-  const truncated = size > MAX_TEXT;
+  const truncated = size > limit;
   const compactionLoss =
     compacted && !messages.some((message) => message.role === "user-instruction");
   const diagnostic = compactionLoss
@@ -229,7 +285,10 @@ export function reviewMessages(
   if (truncated) {
     if (options.contextOverflow === "review")
       return { ...diagnostic, reviewContext: { incomplete: true } };
-    ({ messages, incomplete } = truncateMessages(messages));
+    ({ messages, incomplete } =
+      budgetTokens === undefined
+        ? truncateByChars(messages)
+        : truncateMessages(messages, estimateTokens, budgetTokens, true));
   }
   const userMessages = messages.filter((m) => m.role === "user-instruction").map((m) => m.text);
   const userRequest = userMessages.join("\n\n");

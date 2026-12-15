@@ -1,15 +1,19 @@
 /** Host-neutral guardrail, judgment, and protocol contracts. No Cordis or Schemastery imports. */
 export {
+  mergeJudgmentResults,
+  providerTruncated,
   buildGuardrailRequest,
   prepareGuardrailRequest,
   guardrailActionHash,
   decideGuardrail,
+  splitGuardrailRequest,
 } from "./seams/guardrail.js";
 export type {
   GuardrailVerdict,
   ToolDecisionContext,
   GuardrailActionAuthorization,
   PreparedGuardrailRequest,
+  SplitGuardrailRequest,
 } from "./seams/guardrail.js";
 export {
   BUILTIN_RISK_INSTRUCTIONS,
@@ -46,7 +50,7 @@ export type {
   CalibrationProfile,
   JudgmentDomain,
 } from "./judgment.js";
-export { DecisionError, ProviderValidationError } from "./types.js";
+export { ContextTruncatedError, DecisionError, ProviderValidationError } from "./types.js";
 export type { DecisionState } from "./types.js";
 export { validateJudgmentRequest, validateJudgmentResult } from "./judgment-validation.js";
 export {

@@ -8,7 +8,7 @@
 
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
-import { DecisionError, ProviderValidationError } from "../types.js";
+import { ContextTruncatedError, DecisionError, ProviderValidationError } from "../types.js";
 import type { ToolEffect } from "../policy/tool-effect.js";
 import type { ScopeUnknownReason } from "../seams/guardrail.js";
 
@@ -16,7 +16,13 @@ import type { ScopeUnknownReason } from "../seams/guardrail.js";
 export type TraceSeam = "guardrail" | "routing" | "judge" | "approval";
 
 /** Coarse failure classification; messages stay out of the audit record. */
-export type TraceErrorKind = "aborted" | "http" | "validation" | "provider-missing" | "unknown";
+export type TraceErrorKind =
+  | "aborted"
+  | "http"
+  | "validation"
+  | "provider-missing"
+  | "context-truncated"
+  | "unknown";
 
 /** One auditable decision outcome. Sanitized: no argument or result content. */
 export interface DecisionTraceRecord {
@@ -38,6 +44,11 @@ export interface DecisionTraceRecord {
   readonly sessionId?: string;
   /** Policy verdict applied (or that shadow would have applied). */
   readonly action: string;
+  /**
+   * Effective action when `guardrail.reviewPolicy: log` lets a review verdict
+   * proceed; absent when it equals `action`.
+   */
+  readonly applied?: "allow";
   /** Versioned policies only; absent for unversioned seams and failures. */
   readonly policyVersion?: string;
   /** Validated model probabilities and host-determined zeroes by question key. */
@@ -52,6 +63,7 @@ export interface DecisionTraceRecord {
 /** Classify a caught error for the audit record without echoing its text. */
 export function traceErrorKind(error: unknown): TraceErrorKind {
   if (error instanceof ProviderValidationError) return "validation";
+  if (error instanceof ContextTruncatedError) return "context-truncated";
   if (error instanceof DecisionError) return "http";
   if (error instanceof Error) {
     if (error.name === "TimeoutError" || error.name === "AbortError") return "aborted";

@@ -122,7 +122,17 @@ export function resolvePiGuardrailSpec(env: NodeJS.ProcessEnv): PiGuardrailSpec 
   const { risks, policyVersion } = resolvePiRisks(env);
   return {
     mode,
-    guardrail: { enabled: true, tools, risks, policyVersion, onFailure },
+    // pi has no approval chain to escalate to: `review` blocks in enforce, which
+    // is the `block` stance. The context-splitting strategies stay dsh-only.
+    guardrail: {
+      enabled: true,
+      tools,
+      risks,
+      policyVersion,
+      onFailure,
+      splitScopeState: false,
+      reviewPolicy: "block",
+    },
     outbound: choice(env.PI_DECISION_OUTBOUND, ["redact", "raw"], "PI_DECISION_OUTBOUND", "redact"),
     audit: {
       enabled: flag(env.PI_DECISION_AUDIT, "PI_DECISION_AUDIT", true),

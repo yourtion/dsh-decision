@@ -36,6 +36,9 @@
           enabled: true
           # autoOnly: false                    # true requires an active native Auto session
           # includeToolContext: false          # opt in to sending schema and recent successful calls
+          # contextBudgetTokens: 600           # token budget (CJK 1.5 / other 0.3 per char) instead of the 8000-char one; set below cap - question - action
+          # splitScopeState: true              # action dimensions see {sourcePolicy, tool, arguments} only; scopeViolation gets the request in a second call (docs/eval-context-strategies.md)
+          # providerTokenCap: 1024             # sys1rust/laya cap per question; reported usage at cap => silent truncation => onFailure
           # tools: [bash, run_command]          # empty screens every tool (0.5–1.5s per call)
           # risks:                              # omitted → experimental built-ins; evaluate before enforce
           #   secretExposure: { reviewAt: 0.48, denyAt: 0.50 }
@@ -47,6 +50,7 @@
           #     reviewAt: 0.3
           #     denyAt: 0.7                      # custom dimensions require explicit calibration
           # onFailure: allow                    # adapter failure stance: allow | ask | deny
+          # reviewPolicy: block                 # block: review band escalates (denied under Auto); log: audit-only, only denyAt blocks
         # routing:
         #   enabled: true
         #   confidenceFloor: 0.6

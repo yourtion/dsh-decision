@@ -30,3 +30,15 @@ export class ProviderValidationError extends DecisionError {
     this.name = "ProviderValidationError";
   }
 }
+
+/**
+ * The provider reported input usage at or above its per-question context cap, so it
+ * silently dropped the tail of the state. The judgment may not have seen the pending
+ * action and must not be trusted.
+ */
+export class ContextTruncatedError extends DecisionError {
+  constructor(message: string) {
+    super(message);
+    this.name = "ContextTruncatedError";
+  }
+}

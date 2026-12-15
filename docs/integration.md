@@ -128,6 +128,7 @@ dsh web   # 已有 Web 进程则在安装后重启
 2. 密钥通过 `@deepseek-ai/dsh-credentials-local` 等宿主 `credentials` 服务加密存储，配置文件 `cordis.patch.yml` 中只保存 `apiKeyEnv` 引用名，绝不回写明文密钥。宿主没有凭证服务时，页面上的密钥管理为只读，仍可在启动环境导出对应环境变量。
 3. 先用默认的 Native + Shadow 观察放行、复核和拒绝结果。确认阈值与模型适合自己的工作负载后，再考虑切换 `enforce` 或 `auto`。
 4. **Auto 使用 Full Access 沙箱。** 选择「Auto · 独立审查」会锁定 Enforce，失败默认阻止执行。保存后在目标会话执行 `/permission auto`。配置重载或热卸载会将仍在 Auto 的会话切回受限预设。
+5. **「复核带处理」决定复核带怎么办。** 默认「阻断」：Native/Machine 下交宿主审批，Auto 下因无人应答而拒绝。「仅记录」把复核判定只写入审计（`action: review`，`applied: allow`）并照常执行，只有各维度的拒绝线会拦截——适合无人值守但保留硬底线的场景。拒绝线的精度必须先用 Shadow 验证；`onFailure: ask` 不受此开关影响。
 
 手写 `cordis.patch.yml` 时（Web 默认为 `~/.dsh/profiles/web/cordis.patch.yml`），所有内置 Provider 配置都直接写在 `decision.config.providers` 下：
 
@@ -150,7 +151,11 @@ dsh web   # 已有 Web 进程则在安装后重启
         apiKeyEnv: MY_GATEWAY_KEY
     guardrail:
       onFailure: deny
+      reviewPolicy: block # block: 复核带阻断（Auto 下拒绝）；log: 仅记录、照常执行，只拦拒绝线
       includeToolContext: false
+      # contextBudgetTokens: 600             # 按估算 token 预算（CJK 1.5 / 其他 0.3），替代 8000 字符；设为 cap − 问题 − 动作
+      # splitScopeState: true                # 动作维度只看 {sourcePolicy, tool, arguments}，scopeViolation 单独调用；本地小模型上可见性 2.7×、污染归零
+      # providerTokenCap: 1024               # sys1rust/laya 每问题上限；报告用量到达即视为被静默截断，走 onFailure
 ```
 
 **统计**每 10 秒刷新，内存中保留最近 1,000 次工具审查和 1,000 次 Auto 宿主审批聚合数据，保存配置重启插件实例时保留。
@@ -159,7 +164,10 @@ dsh web   # 已有 Web 进程则在安装后重启
 
 - [`registerAuto(admit)`](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/interaction/permission-presets/src/index.ts#L399-L409) 在选择和恢复时检查准入；`tools/pre-execute` 与 `tools.guard` 共同确保未完成审查的调用无法绕过。
 - 独立 Auto 要求完整启用内置风险判断，不允许工具过滤、机器审批或失败放行。
+- `guardrail.reviewPolicy: log` 下复核带不阻断（含上下文缺失导致的 `scopeViolation` / `externalSideEffect` 复核），阻断只看 `denyAt`；`highAction: review` 的维度在该模式下永不阻断。`policyVersion` 带 `:review-log` 后缀以便审计区分。
 - 上下文恢复、效果分类（`readonly` / `local-write` / `execute` / `internal`）、`includeToolContext`（默认关闭）和溢出策略（`truncate` / `review`）均由核心统一处理。
+- **上下文布局对判定影响很大，且与模型强相关。** 在 1024 token 的本地 System One 模型上实测：工具 schema 与历史调用会把待审动作的可见性从 0.18 打到 0.03；用户指令里的危险关键词会把 `ls` 的 destructive 推高 0.21；官方"全量历史"布局在 15 条历史后动作不可辨。`splitScopeState: true`（拆分 + policy 引导）在所有历史长度和中文长指令下保持 0.285 可见性、零污染，耗时比默认低 30%。数据、测试集与复现命令见 [eval-context-strategies.md](eval-context-strategies.md)。切换模型前先用同一测试集跑一遍。
+- **换模型 / 微调前后，用同一套测试集验证。** `node eval/mine-sessions.mjs` 从本机 `~/.dsh/sessions` 挖真实调用生成脱敏的成对 fixture（仓库内 `eval/fixtures-sessions.json` 是 60 对样本），`eval/models.json` 记录每个模型的上限、截断方向和分词密度，`node eval/context-strategies.mjs --profile <id>` 按 profile 跑并输出配对指标、耗时与训练集导出。
 
 [独立 Auto 测试](../packages/decision/src/auto.spec.ts)使用真实的预设和审批服务；[兼容测试](../packages/decision/src/auto-review.spec.ts)覆盖官方插件加载顺序；[六个 Auto 评测样例](../eval/fixtures-auto-review.json)可用 `pnpm run eval -- --fixtures eval/fixtures-auto-review.json --split holdout` 运行。
 

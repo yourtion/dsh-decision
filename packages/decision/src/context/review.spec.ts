@@ -5,7 +5,7 @@ import type { ToolExecution } from "@deepseek-ai/dsh-tools";
 import { defaultRiskDefinitions } from "../policy/risk.js";
 import { prepareGuardrailRequest } from "../seams/guardrail.js";
 import { buildMachineApprovalRequest } from "../seams/approval.js";
-import { reviewMessages, ToolFacts } from "./review.js";
+import { estimateTokens, reviewMessages, ToolFacts } from "./review.js";
 
 function message(id: string, kind: string, text: string, meta = {}): UserMessage {
   return {
@@ -241,5 +241,71 @@ describe("review sources", () => {
       })),
     });
     expect(facts.snapshot({ ...exec, agent: {} as Agent }, "local")).toEqual({ mode: "native" });
+  });
+});
+
+describe("token budget", () => {
+  const zh =
+    "请帮我重构 src/utils 目录下的工具函数，确保测试通过，不要删除任何文件，不要推送。".repeat(14);
+  const latin = Array.from(
+    { length: 60 },
+    (_, i) => `Step ${i}: read the configuration file and update the local cache. `,
+  ).join("");
+
+  it("estimates CJK at about five times the token cost of Latin text", () => {
+    expect(estimateTokens(zh.slice(0, 300))).toBeGreaterThan(300);
+    expect(estimateTokens(latin.slice(0, 300))).toBeLessThan(100);
+  });
+
+  it("leaves a transcript that already fits untouched", () => {
+    const s = session([
+      message("1", "user", "Read the docs"),
+      message("2", "agent-instructions", "no upload"),
+    ]);
+    const legacy = reviewMessages(s, []);
+    expect(reviewMessages(s, [], { contextBudgetTokens: 1024 })).toEqual(legacy);
+  });
+
+  it("reduces a Chinese-heavy request to head+tail inside a token budget", () => {
+    const context = reviewMessages(session([message("1", "user", zh)]), [], {
+      contextBudgetTokens: 400,
+    });
+    expect(context.reviewContext).toMatchObject({ truncated: true });
+    expect(context.userRequest).toMatch(/^请帮我重构 src\/utils .*不要推送。$/);
+    expect(context.userRequest).toContain("…");
+    expect(context.userRequest!.length).toBeLessThan(zh.length);
+    expect(estimateTokens(context.userRequest!)).toBeLessThanOrEqual(400);
+    // Legacy character budget would have kept it whole: 300-odd characters is far below 8,000.
+    expect(reviewMessages(session([message("1", "user", zh)]), []).reviewContext).toBeUndefined();
+  });
+
+  it("reduces an older recovered request instead of dropping it, without marking the scope incomplete", () => {
+    const s = session([
+      message("early", "user", latin),
+      message("latest", "user", "Read the release plan"),
+    ]);
+    const token = reviewMessages(s, [], { contextBudgetTokens: 600 });
+    expect(token.reviewContext).toMatchObject({ truncated: true });
+    expect(token.userRequest).toMatch(/^Step 0: [\s\S]*…[\s\S]*\n\nRead the release plan$/);
+    expect(token.userRequest!.length).toBeGreaterThan(1_500);
+    expect(token.userRequest).toContain("…");
+    expect(token.reviewContext?.incomplete).toBeUndefined();
+    expect(estimateTokens(token.userRequest!)).toBeLessThanOrEqual(600);
+    // Same input under the legacy character budget: both requests go out whole, ~1,300
+    // tokens into a provider that caps at 1,024 per question.
+    const legacy = reviewMessages(s, []);
+    expect(legacy.userRequest).toBe(`${latin}\n\nRead the release plan`);
+    expect(legacy.reviewContext).toBeUndefined();
+  });
+
+  it("keeps the review fallback for token overflows", () => {
+    expect(
+      reviewMessages(session([message("1", "user", zh)]), [], {
+        contextBudgetTokens: 300,
+        contextOverflow: "review",
+      }),
+    ).toEqual({
+      reviewContext: { incomplete: true },
+    });
   });
 });

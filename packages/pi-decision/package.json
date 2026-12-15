@@ -1,6 +1,6 @@
 {
   "name": "@techs/pi-decision",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Tool guardrail for pi using @techs/dsh-decision built-in protocols and presets",
   "keywords": [
     "decisions-api",

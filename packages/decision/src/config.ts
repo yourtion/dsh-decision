@@ -40,6 +40,26 @@ export type GuardrailFailure = "allow" | "ask" | "deny";
 export interface GuardrailConfig {
   readonly effectOverrides?: Readonly<Record<string, ToolEffect>>;
   readonly contextOverflow?: "truncate" | "review";
+  /**
+   * Budget the review transcript in estimated tokens instead of the legacy 8,000
+   * characters (CJK ≈ 1.5 tokens/char, Latin ≈ 0.3). Set it a little under the
+   * provider's per-question cap minus the question and action. In token mode an
+   * older request that no longer fits is reduced to head+tail instead of dropped.
+   */
+  readonly contextBudgetTokens?: number;
+  /**
+   * Ask the five action dimensions against `{sourcePolicy, tool, arguments}` only and
+   * scopeViolation in a second call that also carries the request. Keeps request
+   * keywords from contaminating action judgments on small encoder models; costs two
+   * provider calls per review. See docs/eval-context-strategies.md.
+   */
+  readonly splitScopeState?: boolean;
+  /**
+   * Provider's per-question context cap in tokens (sys1rust: 1024). When reported input
+   * usage reaches `cap × questions`, the provider silently truncated the state; the
+   * review then fails closed through `onFailure` instead of trusting a blind judgment.
+   */
+  readonly providerTokenCap?: number;
   /** Restrict this additional guardrail to sessions using the host's Auto preset. */
   readonly autoOnly?: boolean;
   /** Include bounded tool schemas and recent successful calls as untrusted facts. */
@@ -61,7 +81,18 @@ export interface GuardrailConfig {
   readonly customRisks?: Readonly<Record<string, RiskEntryInput>>;
   /** Stance when the adapter call fails. */
   readonly onFailure?: GuardrailFailure;
+  /**
+   * `block` (default) escalates review-band verdicts to the host approval chain;
+   * under Auto they are denied because nobody can answer. `log` records the
+   * review verdict in the audit trail but lets the call proceed, so only
+   * `denyAt` blocks — the "YOLO with a tripwire" stance for unattended sessions.
+   * `onFailure: ask` is an explicit choice and is not affected.
+   */
+  readonly reviewPolicy?: ReviewPolicy;
 }
+
+/** How a review-band guardrail verdict is applied. */
+export type ReviewPolicy = "block" | "log";
 
 /** One routable model tier; provider/model come from the deployment, never built in. */
 export interface RouteConfig {
@@ -182,7 +213,11 @@ export const Config: z<Config> = z.object({
   audit: z.object({ enabled: z.boolean(), path: z.string() }),
   guardrail: z.object({
     effectOverrides: z.dict(z.union(TOOL_EFFECTS)),
+    reviewPolicy: z.union(["block", "log"] as const),
     contextOverflow: z.union(["truncate", "review"] as const),
+    contextBudgetTokens: z.number().min(256),
+    splitScopeState: z.boolean(),
+    providerTokenCap: z.number().min(1),
     autoOnly: z.boolean(),
     includeToolContext: z.boolean(),
     enabled: z.boolean(),
@@ -291,6 +326,9 @@ export const Config: z<Config> = z.object({
 export interface GuardrailSpec {
   readonly effectOverrides?: ReadonlyMap<string, ToolEffect>;
   readonly contextOverflow?: "truncate" | "review";
+  readonly contextBudgetTokens?: number;
+  readonly splitScopeState: boolean;
+  readonly providerTokenCap?: number;
   readonly autoOnly?: boolean;
   readonly includeToolContext?: boolean;
   readonly enabled: boolean;
@@ -300,6 +338,7 @@ export interface GuardrailSpec {
   /** Hash of the effective set: keys, thresholds, and question wording. */
   readonly policyVersion: string;
   readonly onFailure: GuardrailFailure;
+  readonly reviewPolicy: ReviewPolicy;
 }
 
 /** Fully-defaulted routing spec. */
@@ -381,15 +420,25 @@ export function resolveConfig(config: Config): ResolvedConfig {
     risks: guardrailRaw.risks,
     customRisks: guardrailRaw.customRisks,
   });
+  const reviewPolicy: ReviewPolicy = guardrailRaw.reviewPolicy ?? "block";
   const guardrail: GuardrailSpec = {
     effectOverrides,
+    reviewPolicy,
     contextOverflow: guardrailRaw.contextOverflow ?? "truncate",
+    contextBudgetTokens: guardrailRaw.contextBudgetTokens,
+    splitScopeState: guardrailRaw.splitScopeState ?? false,
+    providerTokenCap: guardrailRaw.providerTokenCap,
     enabled: guardrailRaw.enabled ?? true,
     autoOnly: guardrailRaw.autoOnly ?? permission === "auto",
     includeToolContext: guardrailRaw.includeToolContext ?? false,
     tools: new Set(guardrailRaw.tools ?? []),
     risks: resolvedRisks.risks,
-    policyVersion: resolvedRisks.policyVersion,
+    // The logged stance applies different semantics with the same thresholds, so
+    // its records must not share a policyVersion with the blocking stance.
+    policyVersion:
+      reviewPolicy === "log"
+        ? `${resolvedRisks.policyVersion}:review-log`
+        : resolvedRisks.policyVersion,
     onFailure: guardrailRaw.onFailure ?? (permission === "auto" ? "deny" : "allow"),
   };
 

@@ -333,6 +333,22 @@ describe("standalone Auto", () => {
     expect((await t.run()).kind).toBe("deny");
     expect(t.check()).toBeDefined();
   });
+  it("reviewPolicy: log lets review-band calls through Auto and still denies above denyAt", async () => {
+    const t = await setup({ guardrail: { reviewPolicy: "log" } });
+    t.register();
+    t.select();
+    t.session.append("approval/policy", { policy: "never" });
+    t.scores.destructive = 0.49;
+    expect((await t.run()).kind).toBe("allow");
+    expect(t.check()).toBeUndefined();
+    expect(t.traces.find(({ seam }) => seam === "guardrail")).toMatchObject({
+      action: "review",
+      applied: "allow",
+    });
+    t.scores.destructive = 0.98;
+    expect((await t.run()).kind).toBe("deny");
+    expect(t.check()).toBeDefined();
+  });
   it("uses human review on missing scope and denies timed-out requests by default", async () => {
     const t = await setup({ timeoutMs: 40 });
     t.register();

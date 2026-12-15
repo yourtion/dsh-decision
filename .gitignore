@@ -13,3 +13,9 @@ packages/decision-jev/eval/diagnostics-*.json
 !packages/decision-jev/eval/thresholds-2026-09-29-expanded-3x-calibration.json
 !packages/decision-jev/eval/thresholds-2026-09-29-expanded-3x-validation-comparison.json
 !packages/decision-jev/eval/thresholds-expanded-v1.config.json
+
+# Mined from local session logs and experiment outputs; regenerate with
+# eval/mine-sessions.mjs / eval/context-strategies.mjs (see docs/eval-context-strategies.md)
+eval/results/
+.pnpm-store/
+scratch/
