@@ -29,6 +29,20 @@
 
 使用 Gemini 时，在 dsh Web 选择 `gemini` 预设并配置 Google API key，或在插件配置的 `providers.gemini` 下设置 `preset: gemini` 并选择 `provider: gemini`。Pi 可设置 `PI_DECISION_PROVIDER=gemini`，两个宿主都可读取 `GEMINI_API_KEY`。该协议调用 Google 的 Beta 端点，将 JSON state 序列化为文本后发送。[Google Decisions API 文档](https://aistudio.google.com/docs/decisions-api)
 
+### 编写有序评分题
+
+用 `instructions` 说明要评估的维度和可以依据的证据。用 `levels` 按从低到高的顺序列出有明确边界的等级。Gemini 的 `score` 题接受 2 到 255 个等级。
+
+```ts
+const urgency = {
+  kind: "ordinal",
+  instructions: "根据工单中描述的用户影响和可用的替代方案，判断修复紧急程度。",
+  levels: ["不影响正常使用", "影响使用但有替代方案", "关键流程阻断且无替代方案"],
+} as const;
+```
+
+`score` 是从 0 开始的等级索引的加权平均值，可以是小数。例如三个等级的概率分别是 0.1、0.7、0.2 时，分数为 `0 × 0.1 + 1 × 0.7 + 2 × 0.2 = 1.1`，范围是 0 到 2。需要知道最可能的等级时，取 `probabilities` 中概率最高的索引。
+
 ## 先区分两种凭证
 
 | 用途                         | 配置位置                              | 当前默认                                                                                     |

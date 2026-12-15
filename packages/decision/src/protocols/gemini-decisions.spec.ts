@@ -1,7 +1,9 @@
 import type { Context } from "@deepseek-ai/cordis";
 import { describe, expect, it, vi } from "vitest";
 import { createDshCredentialFetch } from "../dsh-credentials.js";
+import * as entry from "../index.js";
 import type { JudgmentRequest } from "../judgment.js";
+import * as kernel from "../kernel.js";
 import { DecisionError, ProviderValidationError } from "../types.js";
 import { createGeminiDecisionsProvider, geminiDecisionsProtocol } from "./gemini-decisions.js";
 import { resolveProviderProfile } from "./presets.js";
@@ -46,6 +48,13 @@ const wireAnswers = {
 };
 
 describe("Gemini Decisions protocol", () => {
+  it("exposes the same Gemini factory and protocol from both public entry points", () => {
+    expect(entry.createGeminiDecisionsProvider).toBe(createGeminiDecisionsProvider);
+    expect(entry.geminiDecisionsProtocol).toBe(geminiDecisionsProtocol);
+    expect(kernel.createGeminiDecisionsProvider).toBe(createGeminiDecisionsProvider);
+    expect(kernel.geminiDecisionsProtocol).toBe(geminiDecisionsProtocol);
+  });
+
   it("sends all three question types and reads usage without a response model field", async () => {
     const fetchImpl = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
       Response.json({

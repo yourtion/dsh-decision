@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning
 follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.2] - 2026-12-15
+
+### Added
+
+- Add the native Gemini Decisions protocol and the `gemini` preset for dsh and
+  Pi, with binary, categorical, and ordinal judgments. Export
+  `createGeminiDecisionsProvider` and `geminiDecisionsProtocol` from the package
+  root and `./kernel`.
+- Document how to write ordinal scoring instructions, define rubric levels,
+  and interpret the expected score.
+
 ## [0.4.1] - 2026-12-15
 
 ### Added
