@@ -47,6 +47,15 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     apiKeyEnv: "OPENROUTER_API_KEY",
     timeoutMs: 8_000,
   },
+  {
+    id: "gemini",
+    label: "Google Gemini Decisions",
+    protocol: "gemini-decisions",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    model: "gemini-decision-1",
+    apiKeyEnv: "GEMINI_API_KEY",
+    timeoutMs: 8_000,
+  },
 ] as const;
 
 const PRESET_MAP = new Map<string, ProviderPreset>(
@@ -121,7 +130,11 @@ export function resolveProviderProfile(
     config.timeoutMs ?? preset?.timeoutMs ?? DEFAULT_TIMEOUT_BY_PROTOCOL[protocol] ?? 8_000,
     label,
   );
-  const headers = validateHeaders(config.headers, label);
+  const headers = validateHeaders(
+    config.headers,
+    label,
+    protocol === "gemini-decisions" ? "google-api-key" : undefined,
+  );
   const questionKinds = validateQuestionKinds(config.questionKinds, label);
 
   return {

@@ -6,24 +6,42 @@
 
 ## 内置协议与预设
 
-`@techs/dsh-decision` 直接内置三种原生决策协议（无须安装单独的适配器包）：
+`@techs/dsh-decision` 直接内置四种原生决策协议（无须安装单独的适配器包）：
 
 | 协议 ID                | 线格式与端点                  | 题型映射                                                        |
 | ---------------------- | ----------------------------- | --------------------------------------------------------------- |
 | `systemone`            | `POST {baseUrl}/v1/systemone` | Binary → `noul`，Categorical → `choice`，Ordinal → `score`      |
 | `openai-decisions`     | `POST {baseUrl}/decisions`    | Binary → `predicate`，Categorical → `choice`，Ordinal → `score` |
 | `openrouter-decisions` | `POST {baseUrl}/decisions`    | Binary → `noul`，Categorical → `choice`，Ordinal → `score`      |
+| `gemini-decisions`     | `POST {baseUrl}/decisions`    | Binary → `noul`，Categorical → `choice`，Ordinal → `score`      |
 
 内置预设（Preset，本质为协议 + 默认地址/模型/密钥环境变量）：
 
-| 预设 ID        | 协议                   | 默认 API 地址                           | 默认模型          | 默认密钥环境变量     |
-| -------------- | ---------------------- | --------------------------------------- | ----------------- | -------------------- |
-| `vercel-jev`   | `systemone`            | `https://ai-gateway.vercel.sh/typesafe` | `typesafe-ai/jev` | `AI_GATEWAY_API_KEY` |
-| `typesafe-jev` | `systemone`            | `https://api.typesafe.ai`               | `jev-latest`      | `JEV_API_KEY`        |
-| `openai`       | `openai-decisions`     | `https://api.openai.com/v1`             | `gpt-6-luna`      | `OPENAI_API_KEY`     |
-| `openrouter`   | `openrouter-decisions` | `https://openrouter.ai/api/alpha`       | _(需显式填写)_    | `OPENROUTER_API_KEY` |
+| 预设 ID        | 协议                   | 默认 API 地址                                      | 默认模型            | 默认密钥环境变量     |
+| -------------- | ---------------------- | -------------------------------------------------- | ------------------- | -------------------- |
+| `vercel-jev`   | `systemone`            | `https://ai-gateway.vercel.sh/typesafe`            | `typesafe-ai/jev`   | `AI_GATEWAY_API_KEY` |
+| `typesafe-jev` | `systemone`            | `https://api.typesafe.ai`                          | `jev-latest`        | `JEV_API_KEY`        |
+| `openai`       | `openai-decisions`     | `https://api.openai.com/v1`                        | `gpt-6-luna`        | `OPENAI_API_KEY`     |
+| `openrouter`   | `openrouter-decisions` | `https://openrouter.ai/api/alpha`                  | _(需显式填写)_      | `OPENROUTER_API_KEY` |
+| `gemini`       | `gemini-decisions`     | `https://generativelanguage.googleapis.com/v1beta` | `gemini-decision-1` | `GEMINI_API_KEY`     |
 
-三个协议共用同一套请求前校验与响应校验：缺失、重复、未声明、类型不匹配或拒答的答案使整批失败，由宿主现有失败策略处理；不将拒答当作低风险。分布需完整且总和在 `1 ± 0.001` 内；score 必须与概率加权的 level 索引一致；缺失 confidence 保留为缺失，不用选项概率替代。输入沿用核心 JSON/文本 state，未接入原生多模态图片 part。
+内置协议共用同一套请求前校验与响应校验：缺失、重复、未声明、类型不匹配或拒答的答案使整批失败，由宿主现有失败策略处理；不将拒答当作低风险。分布需完整且总和在 `1 ± 0.001` 内；score 必须与概率加权的 level 索引一致；缺失 confidence 保留为缺失，不用选项概率替代。输入沿用核心 JSON/文本 state，未接入原生多模态图片 part。
+
+使用 Gemini 时，在 dsh Web 选择 `gemini` 预设并配置 Google API key，或在插件配置的 `providers.gemini` 下设置 `preset: gemini` 并选择 `provider: gemini`。Pi 可设置 `PI_DECISION_PROVIDER=gemini`，两个宿主都可读取 `GEMINI_API_KEY`。该协议调用 Google 的 Beta 端点，将 JSON state 序列化为文本后发送。[Google Decisions API 文档](https://aistudio.google.com/docs/decisions-api)
+
+### 编写有序评分题
+
+用 `instructions` 说明要评估的维度和可以依据的证据。用 `levels` 按从低到高的顺序列出有明确边界的等级。Gemini 的 `score` 题接受 2 到 255 个等级。
+
+```ts
+const urgency = {
+  kind: "ordinal",
+  instructions: "根据工单中描述的用户影响和可用的替代方案，判断修复紧急程度。",
+  levels: ["不影响正常使用", "影响使用但有替代方案", "关键流程阻断且无替代方案"],
+} as const;
+```
+
+`score` 是从 0 开始的等级索引的加权平均值，可以是小数。例如三个等级的概率分别是 0.1、0.7、0.2 时，分数为 `0 × 0.1 + 1 × 0.7 + 2 × 0.2 = 1.1`，范围是 0 到 2。需要知道最可能的等级时，取 `probabilities` 中概率最高的索引。
 
 ## 先区分两种凭证
 
@@ -35,7 +53,7 @@
 判断服务的 key 只用于决策评估，不会自动为宿主主模型提供凭证。下面只检查变量是否存在，不打印值：
 
 ```sh
-if [ -n "${AI_GATEWAY_API_KEY:-}${JEV_API_KEY:-}${OPENAI_API_KEY:-}${OPENROUTER_API_KEY:-}" ]; then
+if [ -n "${AI_GATEWAY_API_KEY:-}${JEV_API_KEY:-}${OPENAI_API_KEY:-}${OPENROUTER_API_KEY:-}${GEMINI_API_KEY:-}" ]; then
   echo 'Decision key present'
 else
   echo 'Decision key missing'
@@ -79,21 +97,21 @@ fi
 
 ### pi 配置与行为
 
-| 环境变量                  | 默认             | 作用                                                                       |
-| ------------------------- | ---------------- | -------------------------------------------------------------------------- |
-| `PI_DECISION_PROVIDER`    | `vercel-jev`     | `vercel-jev` / `typesafe-jev` / `openai` / `openrouter` / `custom`         |
-| `PI_DECISION_PROTOCOL`    | 随预设           | `systemone` / `openai-decisions` / `openrouter-decisions`（`custom` 必填） |
-| `PI_DECISION_BASE_URL`    | 随预设           | 覆盖 API 根地址（`custom` 必填）                                           |
-| `PI_DECISION_MODEL`       | 随预设           | 覆盖判断模型 ID（`openrouter` / `custom` 必填）                            |
-| `PI_DECISION_API_KEY`     | 读预设环境变量   | 显式 API Key（优先于预设对应的环境变量）                                   |
-| `PI_DECISION_TIMEOUT_MS`  | 随预设           | 请求及响应体总超时（毫秒，正整数）                                         |
-| `PI_DECISION_ENFORCEMENT` | `shadow`         | `shadow` 异步观察；`enforce` 等待判断并应用结果（实验特性）                |
-| `PI_DECISION_TOOLS`       | 空，表示所有工具 | 逗号分隔的准确工具名，如 `bash,write`                                      |
-| `PI_DECISION_ON_FAILURE`  | `allow`          | 判断请求或响应失败时的策略：`allow`、`ask`、`deny`                         |
-| `PI_DECISION_OUTBOUND`    | `redact`         | 出站脱敏：`redact` 掩码密钥形态内容；`raw` 原样发送                        |
-| `PI_DECISION_RISKS`       | 无               | 自定义风险维度 JSON（与 dsh `guardrail.customRisks` 同形）                 |
-| `PI_DECISION_AUDIT`       | `on`             | 审计 trace 开关：`on`、`off`                                               |
-| `PI_DECISION_AUDIT_PATH`  | XDG state 目录   | 审计 JSONL 文件路径，默认 `~/.local/state/dsh-decision/pi-audit.jsonl`     |
+| 环境变量                  | 默认             | 作用                                                                                            |
+| ------------------------- | ---------------- | ----------------------------------------------------------------------------------------------- |
+| `PI_DECISION_PROVIDER`    | `vercel-jev`     | `vercel-jev` / `typesafe-jev` / `openai` / `openrouter` / `gemini` / `custom`                   |
+| `PI_DECISION_PROTOCOL`    | 随预设           | `systemone` / `openai-decisions` / `openrouter-decisions` / `gemini-decisions`（`custom` 必填） |
+| `PI_DECISION_BASE_URL`    | 随预设           | 覆盖 API 根地址（`custom` 必填）                                                                |
+| `PI_DECISION_MODEL`       | 随预设           | 覆盖判断模型 ID（`openrouter` / `custom` 必填）                                                 |
+| `PI_DECISION_API_KEY`     | 读预设环境变量   | 显式 API Key（优先于预设对应的环境变量）                                                        |
+| `PI_DECISION_TIMEOUT_MS`  | 随预设           | 请求及响应体总超时（毫秒，正整数）                                                              |
+| `PI_DECISION_ENFORCEMENT` | `shadow`         | `shadow` 异步观察；`enforce` 等待判断并应用结果（实验特性）                                     |
+| `PI_DECISION_TOOLS`       | 空，表示所有工具 | 逗号分隔的准确工具名，如 `bash,write`                                                           |
+| `PI_DECISION_ON_FAILURE`  | `allow`          | 判断请求或响应失败时的策略：`allow`、`ask`、`deny`                                              |
+| `PI_DECISION_OUTBOUND`    | `redact`         | 出站脱敏：`redact` 掩码密钥形态内容；`raw` 原样发送                                             |
+| `PI_DECISION_RISKS`       | 无               | 自定义风险维度 JSON（与 dsh `guardrail.customRisks` 同形）                                      |
+| `PI_DECISION_AUDIT`       | `on`             | 审计 trace 开关：`on`、`off`                                                                    |
+| `PI_DECISION_AUDIT_PATH`  | XDG state 目录   | 审计 JSONL 文件路径，默认 `~/.local/state/dsh-decision/pi-audit.jsonl`                          |
 
 在 `shadow` 中，工具立即继续；只有 `review`、`deny` 或请求失败会写 stderr 日志，`allow` 不输出判定日志。在 `enforce` 中，`allow` 继续，`deny` 阻断，`review` 也阻断并提示人工复核（因为 pi 没有可移交的审批链）；`ask` 同样映射为阻断。`PI_DECISION_ON_FAILURE` 不影响缺 key 的加载错误。
 
@@ -122,7 +140,7 @@ dsh web   # 已有 Web 进程则在安装后重启
 从 0.3.0 起，Decision 可以独立注册 dsh 的 Auto 预设。验证环境为 dsh `0.3.0-rc.1`、Cordis `4.2.0` 和 Schemastery `3.20.0`。dsh 只允许一个 Auto 集成；已有官方 Auto Review 时，先把 Auto 会话切回受限预设再关闭官方插件。
 
 1. 在 dsh Web 打开 **插件 → 已安装插件 → @techs/dsh-decision**。宿主所有者可以在同一界面中：
-   - 点击 **+ 新增 Provider**：从预设模板（`vercel-jev`、`typesafe-jev`、`openai`、`openrouter`）或自定义协议创建新连接；
+   - 点击 **+ 新增 Provider**：从预设模板（`vercel-jev`、`typesafe-jev`、`openai`、`openrouter`、`gemini`）或自定义协议创建新连接；
    - 选择已有内置 Provider：修改协议、API 地址、模型，保存/删除密钥或删除未启用的 Provider；
    - 选择生效的 Provider、核心超时、权限模式、执行策略、失败处理和附加工具上下文。
 2. 密钥通过 `@deepseek-ai/dsh-credentials-local` 等宿主 `credentials` 服务加密存储，配置文件 `cordis.patch.yml` 中只保存 `apiKeyEnv` 引用名，绝不回写明文密钥。宿主没有凭证服务时，页面上的密钥管理为只读，仍可在启动环境导出对应环境变量。
@@ -205,6 +223,7 @@ pnpm run build
 AI_GATEWAY_API_KEY=... node eval/run-eval.mjs --repeat 3 --out eval/results-current.json
 # 或指定其他内置预设 / 自定义协议：
 # OPENAI_API_KEY=... node eval/run-eval.mjs --provider openai --repeat 3
+# GEMINI_API_KEY=... node eval/run-eval.mjs --provider gemini --repeat 3
 node eval/run-eval.mjs --replay eval/results-current.json
 node eval/analyze.mjs eval/results-current.json
 ```

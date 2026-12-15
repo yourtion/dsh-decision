@@ -29,7 +29,7 @@ export interface ProtocolSummary {
   readonly id: string;
   readonly label: string;
   readonly probabilitySource: "native" | "estimated";
-  readonly authMode: "bearer" | "optional";
+  readonly authMode: JudgmentProtocol["authMode"];
   readonly defaultTimeoutMs: number;
 }
 

@@ -1,7 +1,11 @@
 /** Host-neutral protocol contracts and validation helpers. */
 import type { JudgmentProvider, JudgmentQuestion } from "../judgment.js";
 
-export type BuiltinProtocolId = "systemone" | "openai-decisions" | "openrouter-decisions";
+export type BuiltinProtocolId =
+  | "systemone"
+  | "openai-decisions"
+  | "openrouter-decisions"
+  | "gemini-decisions";
 export type ProtocolId = string;
 
 export interface ProtocolConnection {
@@ -18,7 +22,7 @@ export interface JudgmentProtocol {
   readonly id: ProtocolId;
   readonly label: string;
   readonly probabilitySource: "native" | "estimated";
-  readonly authMode: "bearer" | "optional";
+  readonly authMode: "bearer" | "optional" | "google-api-key";
   readonly defaultTimeoutMs: number;
   createProvider(connection: ProtocolConnection, fetchImpl?: typeof fetch): JudgmentProvider;
 }
@@ -65,6 +69,7 @@ export const isApiKey = (value: string): boolean => /^[\x21-\x7e]+$/.test(value)
 const VALID_KINDS = new Set<JudgmentQuestion["kind"]>(["binary", "categorical", "ordinal"]);
 const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const RESERVED_HEADERS = new Set(["authorization", "content-type"]);
+export const GOOGLE_API_KEY_HEADER = "x-goog-api-key";
 
 export function normalizeBaseUrl(value: string, label: string): string {
   if (typeof value !== "string" || !value.trim() || value.length > 2048 || /[\s?#]/.test(value)) {
@@ -94,6 +99,7 @@ export function validateTimeoutMs(timeoutMs: number, label: string): number {
 export function validateHeaders(
   headers: Readonly<Record<string, string>> | undefined,
   label: string,
+  authMode?: JudgmentProtocol["authMode"],
 ): Readonly<Record<string, string>> | undefined {
   if (headers === undefined) return undefined;
   const entries: Array<[string, string]> = [];
@@ -102,7 +108,11 @@ export function validateHeaders(
     if (!name || !HEADER_NAME_RE.test(name)) {
       throw new Error(`${label}: invalid header name ${JSON.stringify(rawName)}.`);
     }
-    if (RESERVED_HEADERS.has(name.toLowerCase())) {
+    const lowerName = name.toLowerCase();
+    if (
+      RESERVED_HEADERS.has(lowerName) ||
+      (authMode === "google-api-key" && lowerName === GOOGLE_API_KEY_HEADER)
+    ) {
       throw new Error(`${label}: header ${JSON.stringify(name)} is managed by the protocol.`);
     }
     if (typeof value !== "string" || /[\r\n\0]/.test(value)) {

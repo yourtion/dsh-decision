@@ -1,7 +1,6 @@
 /** OpenRouter Decisions wire protocol (`POST {baseUrl}/decisions`). */
 import { validateJudgmentRequest, validateJudgmentResult } from "../judgment-validation.js";
 import type {
-  JudgmentAnswer,
   JudgmentCapabilities,
   JudgmentProvider,
   JudgmentQuestion,
@@ -10,6 +9,7 @@ import type {
 } from "../judgment.js";
 import { ProviderValidationError } from "../types.js";
 import { createTimeoutGate, postJsonProtocol, raceWithSignal } from "./http.js";
+import { decisionObject, fromKeyedAnswers } from "./keyed-decisions.js";
 import {
   normalizeBaseUrl,
   validateTimeoutMs,
@@ -18,13 +18,6 @@ import {
 } from "./types.js";
 
 type JsonObject = Record<string, unknown>;
-
-function object(value: unknown, label: string): JsonObject {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new ProviderValidationError(`${label}: expected an object in the decision response.`);
-  }
-  return value as JsonObject;
-}
 
 function toWireQuestion(question: JudgmentQuestion): JsonObject {
   switch (question.kind) {
@@ -41,74 +34,19 @@ function toWireQuestion(question: JudgmentQuestion): JsonObject {
   }
 }
 
-function fromWireAnswer(raw: unknown, question: JudgmentQuestion, label: string): JudgmentAnswer {
-  const answer = object(raw, label);
-  if (answer.type === "refusal") {
-    throw new ProviderValidationError(`${label}: a judgment question was refused.`);
-  }
-  if (question.kind === "binary" && answer.type === "noul") {
-    return { kind: "binary", probability: answer.noul as number };
-  }
-  const confidence =
-    answer.confidence === undefined ? {} : { confidence: answer.confidence as number };
-  if (question.kind === "categorical" && answer.type === "choice") {
-    if (typeof answer.choice !== "string") {
-      throw new ProviderValidationError(`${label}: choice must be a string.`);
-    }
-    return {
-      kind: "categorical",
-      choice: answer.choice,
-      probabilities: object(answer.probabilities, label) as Record<string, number>,
-      ...confidence,
-    };
-  }
-  if (question.kind === "ordinal" && answer.type === "score") {
-    if (answer.legend !== undefined) {
-      const legend = object(answer.legend, label);
-      if (
-        Object.keys(legend).length !== question.levels.length ||
-        question.levels.some(
-          (text, index) => !Object.hasOwn(legend, String(index)) || legend[index] !== text,
-        )
-      ) {
-        throw new ProviderValidationError(`${label}: score legend does not match its rubric.`);
-      }
-    }
-    return {
-      kind: "ordinal",
-      score: answer.score as number,
-      probabilities: object(answer.probabilities, label) as Record<string, number>,
-      ...confidence,
-    };
-  }
-  throw new ProviderValidationError(`${label}: answer type does not match the question.`);
-}
-
 function fromWireResponse(
   raw: unknown,
   request: JudgmentRequest,
   connection: ProtocolConnection,
 ): JudgmentResult {
   const label = connection.id;
-  const payload = object(raw, label);
-  const wireAnswers = object(payload.answers, label);
+  const payload = decisionObject(raw, label);
+  const wireAnswers = decisionObject(payload.answers, label);
   if (typeof payload.model !== "string" || !payload.model.trim()) {
     throw new ProviderValidationError(`${label}: response has no model identity.`);
   }
-  for (const key of Object.keys(wireAnswers)) {
-    if (!Object.hasOwn(request.questions, key)) {
-      throw new ProviderValidationError(`${label}: response contains an undeclared answer.`);
-    }
-  }
-  const answers = Object.fromEntries(
-    Object.entries(request.questions).map(([key, question]) => {
-      if (!Object.hasOwn(wireAnswers, key)) {
-        throw new ProviderValidationError(`${label}: response is missing a judgment answer.`);
-      }
-      return [key, fromWireAnswer(wireAnswers[key], question, label)];
-    }),
-  );
-  const usage = payload.usage === undefined ? undefined : object(payload.usage, label);
+  const answers = fromKeyedAnswers(wireAnswers, request, label);
+  const usage = payload.usage === undefined ? undefined : decisionObject(payload.usage, label);
   const result: JudgmentResult = {
     provider: connection.id,
     model: connection.model,

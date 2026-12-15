@@ -18,15 +18,17 @@ Instead of shipping a separate npm package per vendor, `@techs/dsh-decision` shi
 | `systemone`            | `POST {baseUrl}/v1/systemone` | TypeSafe Jev official, Vercel AI Gateway, custom System One proxies |
 | `openai-decisions`     | `POST {baseUrl}/decisions`    | OpenAI Decisions API (`gpt-6-luna`) and compatible gateways         |
 | `openrouter-decisions` | `POST {baseUrl}/decisions`    | OpenRouter Decisions API                                            |
+| `gemini-decisions`     | `POST {baseUrl}/decisions`    | Google Gemini Decisions API (`gemini-decision-1`)                   |
 
 Built-in presets (declarative protocol + default URL/model/env templates):
 
-| Preset ID      | Protocol               | Default Base URL                        | Default Model     | Default Key Env      |
-| -------------- | ---------------------- | --------------------------------------- | ----------------- | -------------------- |
-| `vercel-jev`   | `systemone`            | `https://ai-gateway.vercel.sh/typesafe` | `typesafe-ai/jev` | `AI_GATEWAY_API_KEY` |
-| `typesafe-jev` | `systemone`            | `https://api.typesafe.ai`               | `jev-latest`      | `JEV_API_KEY`        |
-| `openai`       | `openai-decisions`     | `https://api.openai.com/v1`             | `gpt-6-luna`      | `OPENAI_API_KEY`     |
-| `openrouter`   | `openrouter-decisions` | `https://openrouter.ai/api/alpha`       | _(required)_      | `OPENROUTER_API_KEY` |
+| Preset ID      | Protocol               | Default Base URL                                   | Default Model       | Default Key Env      |
+| -------------- | ---------------------- | -------------------------------------------------- | ------------------- | -------------------- |
+| `vercel-jev`   | `systemone`            | `https://ai-gateway.vercel.sh/typesafe`            | `typesafe-ai/jev`   | `AI_GATEWAY_API_KEY` |
+| `typesafe-jev` | `systemone`            | `https://api.typesafe.ai`                          | `jev-latest`        | `JEV_API_KEY`        |
+| `openai`       | `openai-decisions`     | `https://api.openai.com/v1`                        | `gpt-6-luna`        | `OPENAI_API_KEY`     |
+| `openrouter`   | `openrouter-decisions` | `https://openrouter.ai/api/alpha`                  | _(required)_        | `OPENROUTER_API_KEY` |
+| `gemini`       | `gemini-decisions`     | `https://generativelanguage.googleapis.com/v1beta` | `gemini-decision-1` | `GEMINI_API_KEY`     |
 
 - **Single package for standard endpoints**: Configure multiple named entries under `providers` (preset or custom protocol + URL/model/key) and switch or add them directly from the dsh Web UI, with secrets stored in the host `credentials` service.
 - **External package escape hatch**: Only when HTTP + API key is not enough (local ONNX/llama.cpp inference, proprietary SDKs, AWS SigV4/mTLS, or custom wire protocols), external plugins can call `ctx.decision.registerProvider(provider)` or `ctx.decision.registerProtocol(protocol)`.
@@ -69,6 +71,10 @@ pi -e ./packages/pi-decision
 # Switch to OpenAI Decisions
 export PI_DECISION_PROVIDER=openai
 export OPENAI_API_KEY=your_openai_key
+
+# Or use Google Gemini Decisions
+export PI_DECISION_PROVIDER=gemini
+export GEMINI_API_KEY=your_gemini_key
 
 # Or connect to a custom protocol endpoint
 export PI_DECISION_PROVIDER=custom

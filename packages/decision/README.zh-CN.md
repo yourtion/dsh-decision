@@ -7,7 +7,7 @@
 ## 核心能力
 
 - **宿主无关内核（`./kernel`）**：Typed Judgment（Binary / Categorical / Ordinal）、出站脱敏、JSONL 审计和版本化确定性 Policy，供 `dsh` 与 `pi` 共用，无 Cordis/Schemastery 运行时依赖。
-- **内置协议与预设**：开箱内置 `systemone`（TypeSafe / Vercel AI Gateway）、`openai-decisions` 和 `openrouter-decisions` 三种原生决策协议，以及 `vercel-jev`、`typesafe-jev`、`openai`、`openrouter` 四个预设。
+- **内置协议与预设**：开箱内置 `systemone`（TypeSafe / Vercel AI Gateway）、`openai-decisions`、`openrouter-decisions` 和 `gemini-decisions` 四种原生决策协议，以及 `vercel-jev`、`typesafe-jev`、`openai`、`openrouter`、`gemini` 五个预设。
 - **四个 dsh waterfall 切面**：工具 guardrail（`tools/pre-execute`）、模型路由（`agent/request`）、结果 judge（`tools/post-execute`）、机器审批（`approval/request`）。
 
 ## 安装与配置

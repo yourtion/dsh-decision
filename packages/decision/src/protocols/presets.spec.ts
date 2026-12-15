@@ -11,6 +11,7 @@ describe("provider presets and protocol registry", () => {
       "typesafe-jev",
       "openai",
       "openrouter",
+      "gemini",
     ]);
 
     const vercel = resolveProviderProfile(
@@ -109,6 +110,7 @@ describe("provider presets and protocol registry", () => {
       "systemone",
       "openai-decisions",
       "openrouter-decisions",
+      "gemini-decisions",
     ]);
 
     const profile = resolveProviderProfile("openai", { apiKey: "k" });

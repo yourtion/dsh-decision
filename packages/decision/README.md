@@ -7,7 +7,7 @@ In dsh Web, open **Plugins → Installed plugins → @techs/dsh-decision** to ad
 ## What is included
 
 - **Host-neutral kernel (`./kernel`)**: Typed judgments (binary, categorical, ordinal), outbound secret redaction, sanitized JSONL audit trace, and versioned deterministic policy with no Cordis or Schemastery runtime dependencies.
-- **Built-in protocols and presets**: Ships `systemone`, `openai-decisions`, and `openrouter-decisions` wire codecs along with `vercel-jev`, `typesafe-jev`, `openai`, and `openrouter` presets.
+- **Built-in protocols and presets**: Ships `systemone`, `openai-decisions`, `openrouter-decisions`, and `gemini-decisions` wire codecs along with `vercel-jev`, `typesafe-jev`, `openai`, `openrouter`, and `gemini` presets.
 - **Four dsh waterfall seams**: tool guardrail (`tools/pre-execute`), model routing (`agent/request`), result judging (`tools/post-execute`), and machine approval (`approval/request`).
 
 ## Installation & Configuration

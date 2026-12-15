@@ -4,6 +4,28 @@ import { resolvePiGuardrailSpec } from "./spec.js";
 import { createToolCallHandler } from "./handler.js";
 
 describe("pi provider execution across protocols", () => {
+  it("resolves the Gemini preset and sends the Google API key", async () => {
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      expect(String(url)).toBe("https://generativelanguage.googleapis.com/v1beta/decisions");
+      expect(new Headers(init?.headers).get("x-goog-api-key")).toBe("gemini-key");
+      return Response.json({ answers: { q: { type: "noul", noul: 0.01 } } });
+    });
+    const provider = createPiProvider(
+      { PI_DECISION_PROVIDER: "gemini", GEMINI_API_KEY: "gemini-key" },
+      fetchImpl,
+    );
+    expect(
+      await provider.evaluate({
+        state: "A ticket requesting a refund.",
+        questions: { q: { kind: "binary", instructions: "Is it a complaint?" } },
+      }),
+    ).toMatchObject({
+      provider: "gemini",
+      model: "gemini-decision-1",
+      answers: { q: { kind: "binary", probability: 0.01 } },
+    });
+  });
+
   it("runs System One (vercel-jev / custom) with redaction and audit", async () => {
     let urlSeen = "";
     let bodySeen:

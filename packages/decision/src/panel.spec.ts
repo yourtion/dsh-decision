@@ -175,12 +175,14 @@ describe("native Decision settings", () => {
       "systemone",
       "openai-decisions",
       "openrouter-decisions",
+      "gemini-decisions",
     ]);
     expect(t.data.presets.map((p) => p.id)).toEqual([
       "vercel-jev",
       "typesafe-jev",
       "openai",
       "openrouter",
+      "gemini",
     ]);
     expect(t.data.providers).toHaveLength(2);
     expect(t.data.providers[0]).toMatchObject({
