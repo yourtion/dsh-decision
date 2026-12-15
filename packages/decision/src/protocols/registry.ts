@@ -1,5 +1,6 @@
 /** Registry of built-in and externally contributed JudgmentProtocol implementations. */
 import type { JudgmentProvider } from "../judgment.js";
+import { geminiDecisionsProtocol } from "./gemini-decisions.js";
 import { openAIDecisionsProtocol } from "./openai-decisions.js";
 import { openRouterDecisionsProtocol } from "./openrouter-decisions.js";
 import { systemOneProtocol } from "./systemone.js";
@@ -9,6 +10,7 @@ export const BUILTIN_PROTOCOLS: readonly JudgmentProtocol[] = [
   systemOneProtocol,
   openAIDecisionsProtocol,
   openRouterDecisionsProtocol,
+  geminiDecisionsProtocol,
 ];
 
 export class ProtocolRegistry {

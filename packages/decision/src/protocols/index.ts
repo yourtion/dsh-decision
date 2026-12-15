@@ -16,6 +16,7 @@ export type {
   ResolvedProviderProfile,
 } from "./types.js";
 export { createSystemOneProvider, systemOneProtocol } from "./systemone.js";
+export { createGeminiDecisionsProvider, geminiDecisionsProtocol } from "./gemini-decisions.js";
 export { createOpenAIDecisionsProvider, openAIDecisionsProtocol } from "./openai-decisions.js";
 export {
   createOpenRouterDecisionsProvider,

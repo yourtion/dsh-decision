@@ -18,15 +18,17 @@
 | `systemone`            | `POST {baseUrl}/v1/systemone` | TypeSafe Jev 官方、Vercel AI Gateway、自建 System One 网关 |
 | `openai-decisions`     | `POST {baseUrl}/decisions`    | OpenAI Decisions API（`gpt-6-luna`）及兼容网关             |
 | `openrouter-decisions` | `POST {baseUrl}/decisions`    | OpenRouter Decisions API                                   |
+| `gemini-decisions`     | `POST {baseUrl}/decisions`    | Google Gemini Decisions API (`gemini-decision-1`)          |
 
 内置预设（Preset，本质为协议 + 默认地址/模型/环境变量模板）：
 
-| 预设 ID        | 协议                   | 默认 API 地址                           | 默认模型          | 默认密钥环境变量     |
-| -------------- | ---------------------- | --------------------------------------- | ----------------- | -------------------- |
-| `vercel-jev`   | `systemone`            | `https://ai-gateway.vercel.sh/typesafe` | `typesafe-ai/jev` | `AI_GATEWAY_API_KEY` |
-| `typesafe-jev` | `systemone`            | `https://api.typesafe.ai`               | `jev-latest`      | `JEV_API_KEY`        |
-| `openai`       | `openai-decisions`     | `https://api.openai.com/v1`             | `gpt-6-luna`      | `OPENAI_API_KEY`     |
-| `openrouter`   | `openrouter-decisions` | `https://openrouter.ai/api/alpha`       | _(需显式填写)_    | `OPENROUTER_API_KEY` |
+| 预设 ID        | 协议                   | 默认 API 地址                                      | 默认模型            | 默认密钥环境变量     |
+| -------------- | ---------------------- | -------------------------------------------------- | ------------------- | -------------------- |
+| `vercel-jev`   | `systemone`            | `https://ai-gateway.vercel.sh/typesafe`            | `typesafe-ai/jev`   | `AI_GATEWAY_API_KEY` |
+| `typesafe-jev` | `systemone`            | `https://api.typesafe.ai`                          | `jev-latest`        | `JEV_API_KEY`        |
+| `openai`       | `openai-decisions`     | `https://api.openai.com/v1`                        | `gpt-6-luna`        | `OPENAI_API_KEY`     |
+| `openrouter`   | `openrouter-decisions` | `https://openrouter.ai/api/alpha`                  | _(需显式填写)_      | `OPENROUTER_API_KEY` |
+| `gemini`       | `gemini-decisions`     | `https://generativelanguage.googleapis.com/v1beta` | `gemini-decision-1` | `GEMINI_API_KEY`     |
 
 - **dsh 主应用**：可以在同一个配置里定义多个命名 `providers`（预设或自定义协议 + 地址/模型/密钥），并在 Web UI 中随时新增、编辑、切换，密钥托管在宿主 `credentials` 服务中。
 - **外部扩展包兜底**：通过 `ctx.decision.registerProvider(provider)` 注册特殊后端（本地模型、私有 SDK、多模型集成），或通过 `ctx.decision.registerProtocol(protocol)` 注册新 HTTP 协议并复用主包的表单与凭证管理。
@@ -69,6 +71,10 @@ pi -e ./packages/pi-decision
 # 切换 OpenAI Decisions
 export PI_DECISION_PROVIDER=openai
 export OPENAI_API_KEY=你的_OpenAI_key
+
+# 或使用 Google Gemini Decisions
+export PI_DECISION_PROVIDER=gemini
+export GEMINI_API_KEY=你的_Gemini_key
 
 # 或自定义任意协议与网关
 export PI_DECISION_PROVIDER=custom

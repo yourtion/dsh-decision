@@ -1,4 +1,5 @@
 import type { Context } from "@deepseek-ai/cordis";
+import { protocolApiKeyHeader } from "./protocols/http.js";
 import {
   isApiKey,
   isCredentialRef,
@@ -108,7 +109,8 @@ export function createDshCredentialFetch(
     init?.signal?.throwIfAborted();
     const headers = new Headers(init?.headers);
     if (key !== undefined) {
-      headers.set("authorization", `Bearer ${key}`);
+      const [name, value] = protocolApiKeyHeader(key, authMode);
+      headers.set(name, value);
     }
     return baseFetch(input, { ...init, headers });
   };
