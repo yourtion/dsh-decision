@@ -109,7 +109,7 @@ fi
 | `PI_DECISION_TOOLS`       | 空，表示所有工具 | 逗号分隔的准确工具名，如 `bash,write`                                                           |
 | `PI_DECISION_ON_FAILURE`  | `allow`          | 判断请求或响应失败时的策略：`allow`、`ask`、`deny`                                              |
 | `PI_DECISION_OUTBOUND`    | `redact`         | 出站脱敏：`redact` 掩码密钥形态内容；`raw` 原样发送                                             |
-| `PI_DECISION_RISKS`       | 无               | 自定义风险维度 JSON（与 dsh `guardrail.customRisks` 同形）                                      |
+| `PI_DECISION_RISKS`       | 无               | JSON 对象，支持 `risks` 和 `customRisks`，也可直接传自定义维度表                                |
 | `PI_DECISION_AUDIT`       | `on`             | 审计 trace 开关：`on`、`off`                                                                    |
 | `PI_DECISION_AUDIT_PATH`  | XDG state 目录   | 审计 JSONL 文件路径，默认 `~/.local/state/dsh-decision/pi-audit.jsonl`                          |
 

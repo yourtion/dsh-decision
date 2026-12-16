@@ -135,7 +135,7 @@ export type PanelData = {
 };
 
 type SaveProviderInput = {
-  action: "save-provider";
+  action: "save-provider" | "create-provider";
   id: string;
   preset?: string;
   protocol: string;
@@ -150,7 +150,8 @@ function parseSaveProvider(
   body: Record<string, unknown>,
   protocols: readonly ProtocolSummary[],
 ): SaveProviderInput | undefined {
-  const { id, preset, protocol, baseUrl, model, timeoutMs, apiKey, activate } = body;
+  const { action, id, preset, protocol, baseUrl, model, timeoutMs, apiKey, activate } = body;
+  if (action !== "save-provider" && action !== "create-provider") return;
   if (typeof id !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(id.trim())) return;
   const trimmedId = id.trim();
   if (typeof protocol !== "string" || !protocols.some((p) => p.id === protocol)) return;
@@ -184,7 +185,7 @@ function parseSaveProvider(
   }
   if (activate !== undefined && typeof activate !== "boolean") return;
   return {
-    action: "save-provider",
+    action,
     id: trimmedId,
     ...(validPreset ? { preset: validPreset } : {}),
     protocol,
@@ -334,7 +335,7 @@ export function installPanel(
             }
             const record = body as Record<string, unknown>;
 
-            if (record.action === "save-provider") {
+            if (record.action === "save-provider" || record.action === "create-provider") {
               const change = parseSaveProvider(record, protocols);
               if (!change) {
                 return json(
@@ -350,14 +351,28 @@ export function installPanel(
                 return json({ error: "此 Provider ID 由外部扩展包提供，不能覆盖。" }, 409);
               }
               if (saving) return json({ error: "正在保存，请稍后重试。" }, 409);
-              saving = true;
-              const rawExisting = original.providers?.[change.id];
-              const existingResolved = spec.providers[change.id];
+              const rawExisting =
+                original.providers && Object.hasOwn(original.providers, change.id)
+                  ? original.providers[change.id]
+                  : undefined;
+              if (change.action === "create-provider" && rawExisting) {
+                return json({ error: "此 Provider ID 已存在，请使用其他名称。" }, 409);
+              }
+              const existingResolved = rawExisting ? spec.providers[change.id] : undefined;
               const inline = !!rawExisting?.apiKey?.trim();
-              const existingRef =
-                rawExisting?.apiKeyEnv ??
-                existingResolved?.apiKeyEnv ??
-                (change.preset ? getProviderPreset(change.preset)?.apiKeyEnv : undefined);
+              const preset = change.preset ? getProviderPreset(change.preset) : undefined;
+              const origin = new URL(change.baseUrl).origin;
+              const destinationChanged =
+                existingResolved !== undefined &&
+                (change.protocol !== existingResolved.protocol ||
+                  origin !== new URL(existingResolved.baseUrl).origin);
+              const presetMatches =
+                preset?.protocol === change.protocol && new URL(preset.baseUrl).origin === origin;
+              const existingRef = rawExisting
+                ? (rawExisting.apiKeyEnv ?? existingResolved?.apiKeyEnv)
+                : presetMatches
+                  ? preset?.apiKeyEnv
+                  : undefined;
               const changed =
                 !existingResolved ||
                 change.protocol !== existingResolved.protocol ||
@@ -366,8 +381,14 @@ export function installPanel(
                 change.preset !== existingResolved.preset ||
                 (change.timeoutMs !== undefined && change.timeoutMs !== existingResolved.timeoutMs);
 
+              if (
+                !change.apiKey &&
+                destinationChanged &&
+                (inline || existingRef || rawExisting?.headers)
+              ) {
+                return json({ error: "连接的协议或服务来源已变更，请为新连接输入密钥。" }, 409);
+              }
               if (!change.apiKey && inline && changed) {
-                saving = false;
                 return json(
                   {
                     error: "请先把现有内联密钥迁移到宿主凭证服务。可以输入密钥并一起保存连接设置。",
@@ -392,6 +413,7 @@ export function installPanel(
                   }_${randomUUID().replaceAll("-", "").toUpperCase()}`
                 : existingRef;
 
+              saving = true;
               try {
                 if (change.apiKey) {
                   if (!nextRef || !service || !(await service.describe(nextRef)).writable) {
@@ -405,7 +427,9 @@ export function installPanel(
                       if (!isDeepStrictEqual(current, original)) throw new Error("stale config");
                       const prevProfile = current.providers?.[change.id] ?? {};
                       const {
-                        apiKey: _inlineKey,
+                        apiKey: previousInlineKey,
+                        apiKeyEnv: _previousRef,
+                        headers: previousHeaders,
                         preset: _prevPreset,
                         timeoutMs: _prevTimeout,
                         ...restProfile
@@ -421,7 +445,16 @@ export function installPanel(
                           : _prevTimeout !== undefined
                             ? { timeoutMs: _prevTimeout }
                             : {}),
-                        ...(nextRef ? { apiKeyEnv: nextRef } : {}),
+                        ...(!change.apiKey && previousInlineKey
+                          ? { apiKey: previousInlineKey }
+                          : {}),
+                        ...(!destinationChanged && previousHeaders
+                          ? { headers: previousHeaders }
+                          : {}),
+                        // An empty reference disables the preset's implicit environment key.
+                        ...(nextRef !== undefined || change.preset
+                          ? { apiKeyEnv: nextRef ?? "" }
+                          : {}),
                       };
                       // Ensure the profile itself resolves cleanly before writing.
                       resolveProviderProfile(change.id, nextProfile, {

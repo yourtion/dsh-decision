@@ -4,6 +4,20 @@ All notable changes to this project are documented in this file. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning
 follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.3] - 2026-12-15
+
+### Fixed
+
+- Require a fresh credential when editing a Web provider's protocol or
+  origin. Reject duplicate creates and preserve existing credentials on activation.
+- Redact the state actually sent by every context evaluation layout and
+  exported for training. Keep legacy Jev endpoint and model settings scoped to
+  Jev and record the selected provider in evaluation results.
+- Skip the scope request when the action judgments already require a denial.
+- Validate Gemini guardrail question IDs at configuration time in dsh and Pi.
+  Pi also accepts the flat custom-risk map described in earlier documentation.
+- Contain failures from audit event subscribers in both Shadow and Enforce.
+
 ## [0.4.2] - 2026-12-15
 
 ### Added

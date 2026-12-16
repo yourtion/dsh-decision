@@ -23,6 +23,8 @@ import {
   providerTruncated,
   decideGuardrail,
   splitGuardrailRequest,
+  type GuardrailVerdict,
+  type PreparedGuardrailRequest,
   type ToolDecisionContext,
 } from "./seams/guardrail.js";
 import { buildRoutingRequest, decideRouting } from "./seams/routing.js";
@@ -366,7 +368,9 @@ export default class DecisionLayer extends Service {
     };
     this.#stats.add(record);
     this.#trace.record(record);
-    void this.ctx.parallel("decision/trace", record);
+    void this.ctx.parallel("decision/trace", record).catch(() => {
+      this.ctx.logger.warn("decision: a trace subscriber failed.");
+    });
   }
 
   // Compatibility with a preset supplied by another plugin in native/machine modes.
@@ -381,10 +385,19 @@ export default class DecisionLayer extends Service {
    * call that also carries the request. A provider that reports usage at its
    * per-question cap silently truncated the state, so the review fails closed.
    */
-  async #judge(request: JudgmentRequest, signal: AbortSignal): Promise<JudgmentResult> {
-    const { splitScopeState, providerTokenCap } = this.#spec.guardrail;
+  async #judge(
+    prepared: PreparedGuardrailRequest,
+    signal: AbortSignal,
+  ): Promise<{ result: JudgmentResult; verdict: GuardrailVerdict }> {
+    const { request } = prepared;
+    const guardrail = this.#spec.guardrail;
+    const { splitScopeState, providerTokenCap } = guardrail;
+    const finish = (result: JudgmentResult) => ({
+      result,
+      verdict: decideGuardrail(result, guardrail, prepared),
+    });
     if (Object.keys(request.questions).length === 0) {
-      return { provider: this.#spec.provider, answers: {} };
+      return finish({ provider: this.#spec.provider, answers: {} });
     }
     const evaluate = async (part: JudgmentRequest): Promise<JudgmentResult> => {
       const result = await this.decision.evaluate(part, signal);
@@ -396,9 +409,18 @@ export default class DecisionLayer extends Service {
       return result;
     };
     const split = splitScopeState ? splitGuardrailRequest(request) : undefined;
-    return split
-      ? mergeJudgmentResults(await evaluate(split.action), await evaluate(split.scope))
-      : evaluate(request);
+    if (!split) return finish(await evaluate(request));
+    if (Object.keys(split.action.questions).length === 0)
+      return finish(await evaluate(split.scope));
+
+    const action = await evaluate(split.action);
+    // Scope can add a denial but cannot overturn one from the action dimensions.
+    const actionVerdict = decideGuardrail(action, guardrail, {
+      ...prepared,
+      unknownRisks: [...prepared.unknownRisks, "scopeViolation"],
+    });
+    if (actionVerdict.action === "deny") return { result: action, verdict: actionVerdict };
+    return finish(mergeJudgmentResults(action, await evaluate(split.scope)));
   }
 
   async #applyGuardrail(
@@ -484,8 +506,7 @@ export default class DecisionLayer extends Service {
       // Capture the context now, then let the native pipeline start before
       // doing provider work in shadow mode.
       if (spec.mode === "shadow") await Promise.resolve();
-      const result = await this.#judge(prepared.request, signal);
-      const verdict = decideGuardrail(result, guardrail, prepared);
+      const { result, verdict } = await this.#judge(prepared, signal);
       this.#audit("guardrail", {
         ...base,
         action: verdict.action,

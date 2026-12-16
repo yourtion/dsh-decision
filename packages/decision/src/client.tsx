@@ -293,7 +293,7 @@ function AddProviderForm({
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Decision-Revision": data.revision },
         body: JSON.stringify({
-          action: "save-provider",
+          action: "create-provider",
           id: id.trim(),
           ...(presetId !== "custom" ? { preset: presetId } : {}),
           protocol,

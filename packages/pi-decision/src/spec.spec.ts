@@ -146,6 +146,15 @@ describe("pi risk configuration", () => {
     ]);
   });
 
+  it("accepts a flat custom risk map as documented by earlier versions", () => {
+    const resolved = resolvePiRisks({
+      PI_DECISION_RISKS: JSON.stringify({
+        team_cost: { instructions: "Could it incur a cost?", reviewAt: 0.3, denyAt: 0.8 },
+      }),
+    });
+    expect(resolved.risks.at(-1)?.key).toBe("team_cost");
+  });
+
   it("fails loud on invalid JSON or incomplete custom risks", () => {
     expect(() => resolvePiRisks({ PI_DECISION_RISKS: "{nope" })).toThrow(/not valid JSON/);
     expect(() =>

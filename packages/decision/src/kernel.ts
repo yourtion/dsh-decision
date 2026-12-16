@@ -71,6 +71,7 @@ export {
   openRouterDecisionsProtocol,
   resolveProviderProfile,
   systemOneProtocol,
+  validateGuardrailProvider,
   validateHeaders,
   validateQuestionKinds,
   validateTimeoutMs,

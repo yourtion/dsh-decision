@@ -20,6 +20,19 @@ import {
 
 const AUTH_MODE = "google-api-key";
 
+export function validateGeminiQuestionIds(ids: readonly string[], label: string): void {
+  if (ids.length > 1_000) {
+    throw new ProviderValidationError(`${label}: at most 1,000 questions are supported.`);
+  }
+  for (const id of ids) {
+    if (id.length === 0 || id.length > 64 || /[^A-Za-z0-9_-]/.test(id)) {
+      throw new ProviderValidationError(
+        `${label}: invalid Gemini question ID ${JSON.stringify(id)} (use 1 to 64 ASCII letters, digits, underscores, or hyphens).`,
+      );
+    }
+  }
+}
+
 function toWireQuestion(question: JudgmentQuestion, id: string, label: string): object {
   const { instructions } = question;
   if (question.kind === "binary") {
@@ -112,15 +125,8 @@ export function createGeminiDecisionsProvider(
           answers: {},
         };
       }
-      if (questions.length > 1_000) {
-        throw new ProviderValidationError(`${providerId}: at most 1,000 questions are supported.`);
-      }
+      validateGeminiQuestionIds(Object.keys(request.questions), providerId);
       const wireQuestions = questions.map(([id, question]) => {
-        if (id.length === 0 || id.length > 64 || /[^A-Za-z0-9_-]/.test(id)) {
-          throw new ProviderValidationError(
-            `${providerId}: invalid Gemini question ID ${JSON.stringify(id)}.`,
-          );
-        }
         if (!capabilities[question.kind]) {
           throw new ProviderValidationError(
             `${providerId}: model is not configured for ${question.kind} questions.`,

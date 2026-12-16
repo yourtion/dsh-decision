@@ -1,6 +1,7 @@
 /** Registry of built-in and externally contributed JudgmentProtocol implementations. */
 import type { JudgmentProvider } from "../judgment.js";
-import { geminiDecisionsProtocol } from "./gemini-decisions.js";
+import { geminiDecisionsProtocol, validateGeminiQuestionIds } from "./gemini-decisions.js";
+import { ProviderValidationError } from "../types.js";
 import { openAIDecisionsProtocol } from "./openai-decisions.js";
 import { openRouterDecisionsProtocol } from "./openrouter-decisions.js";
 import { systemOneProtocol } from "./systemone.js";
@@ -72,4 +73,19 @@ export class ProtocolRegistry {
 
 export function createDefaultProtocolRegistry(): ProtocolRegistry {
   return new ProtocolRegistry(BUILTIN_PROTOCOLS);
+}
+
+/** Validate the binary questions from a guardrail configuration without contacting the provider. */
+export function validateGuardrailProvider(
+  profile: ResolvedProviderProfile,
+  questionIds: readonly string[],
+): void {
+  if (questionIds.length === 0) return;
+  const label = `dsh-decision provider "${profile.id}" guardrail`;
+  if (profile.questionKinds && !profile.questionKinds.includes("binary")) {
+    throw new ProviderValidationError(`${label}: questionKinds must include binary.`);
+  }
+  if (profile.protocol === geminiDecisionsProtocol.id) {
+    validateGeminiQuestionIds(questionIds, label);
+  }
 }

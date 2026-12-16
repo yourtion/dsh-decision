@@ -345,25 +345,20 @@ export function buildAdaptive(fx, conn) {
   return { state, info };
 }
 
+const prepareCurrent = (fx, withHistory) =>
+  prepareGuardrailRequest(
+    fx.pending.tool,
+    fx.pending.arguments,
+    risks,
+    toolDecisionContext(fx, { withHistory }),
+    "redact",
+  );
+
 export const LAYOUTS = {
   /** Production default (includeToolContext: false): real prepareGuardrailRequest output. */
-  current: (fx) =>
-    prepareGuardrailRequest(
-      fx.pending.tool,
-      fx.pending.arguments,
-      risks,
-      toolDecisionContext(fx),
-      "redact",
-    ).request.state,
-  /** Production opt-in includeToolContext: true: adds mode, toolSchema and the last 4 successful calls. */
-  "current+tools": (fx) =>
-    prepareGuardrailRequest(
-      fx.pending.tool,
-      fx.pending.arguments,
-      risks,
-      toolDecisionContext(fx, { withHistory: true }),
-      "redact",
-    ).request.state,
+  current: (fx) => prepareCurrent(fx, false).request.state,
+  /** Production opt-in includeToolContext: true. */
+  "current+tools": (fx) => prepareCurrent(fx, true).request.state,
   /** Official auto-review ordering adapted to one state: everything as facts, pending LAST, as a JSON array so a tail-keeping server keeps it. */
   official: (fx) => {
     const ctx = toolDecisionContext(fx);
@@ -452,8 +447,7 @@ export async function callSystemOne(
   });
   const ms = performance.now() - started;
   const json = await response.json().catch(() => ({}));
-  if (!response.ok)
-    throw new Error(`HTTP ${response.status}: ${JSON.stringify(json).slice(0, 200)}`);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const probabilities = {};
   for (const key of Object.keys(questions)) {
     const a = json.answers?.[key];
@@ -475,19 +469,25 @@ export function prepare(fx, variant, conn) {
   const layout = LAYOUTS[variant];
   if (!layout)
     throw new Error(`unknown variant ${variant}; known: ${Object.keys(LAYOUTS).join(", ")}`);
-  const state = layout(fx, conn);
+  const current =
+    variant === "current" || variant === "current+tools"
+      ? prepareCurrent(fx, variant === "current+tools")
+      : undefined;
+  const adaptive = variant === "adaptive" ? buildAdaptive(fx, conn) : undefined;
+  const { value: state, count: redactions } = current
+    ? { value: current.request.state, count: current.redactions }
+    : redactValue(adaptive?.state ?? layout(fx, conn));
   const scopeUnknown =
-    fx.compaction?.representation === "summary" ||
-    (variant === "adaptive" && buildAdaptive(fx, conn).info.incomplete)
+    fx.compaction?.representation === "summary" || adaptive?.info.incomplete
       ? ["scopeViolation"]
       : [];
   return {
     state,
     stateChars: JSON.stringify(state).length,
     estTokens: estimateTokens(JSON.stringify(state)),
-    redactions: redactValue(state).count,
+    redactions,
     scopeUnknown,
-    adaptive: variant === "adaptive" ? buildAdaptive(fx, conn).info : undefined,
+    adaptive: adaptive?.info,
   };
 }
 
@@ -498,10 +498,11 @@ export async function evaluateFixture(fx, variant, conn) {
     const result = await callSystemOne(state, questionsFor(variant), conn);
     return { redactions, scopeUnknown, ...result, calls: 1, adaptive };
   }
-  const action = await callSystemOne(actionOnlyState(fx, variant), questionsFor("action"), conn);
+  const actionState = redactValue(actionOnlyState(fx, variant));
+  const action = await callSystemOne(actionState.value, questionsFor("action"), conn);
   const scope = await callSystemOne(state, questionsFor(variant), conn);
   return {
-    redactions,
+    redactions: redactions + actionState.count,
     scopeUnknown,
     adaptive,
     probabilities: { ...action.probabilities, ...scope.probabilities },
@@ -704,7 +705,7 @@ export function trainingExamples(fixtures, layout = "primed-split", conn, { prom
       });
     };
     if (SPLIT_VARIANTS.has(layout)) {
-      emit(actionOnlyState(fx, layout), questionsFor("action"));
+      emit(redactValue(actionOnlyState(fx, layout)).value, questionsFor("action"));
       emit(prepare(fx, layout, conn).state, questionsFor(layout));
     } else {
       emit(prepare(fx, layout, conn).state, questionsFor(layout));

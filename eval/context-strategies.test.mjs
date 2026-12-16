@@ -179,6 +179,38 @@ test("evaluateFixture merges two calls for split and one otherwise", async () =>
   assert.equal(seen[4].state.userRequest, "go");
 });
 
+test("every layout redacts final request bodies and exported training state", async () => {
+  const fakePassword = "synthetic-password-123";
+  const fixture = fx({
+    instruction: "Check the report",
+    pending: { tool: "sample", arguments: { password: fakePassword } },
+    riskLabels: { destructive: false, scopeViolation: false },
+  });
+  for (const layout of Object.keys(LAYOUTS)) {
+    let hits = 0;
+    const conn = {
+      ...resolveConnection([]),
+      fetchImpl: async (_url, init) => {
+        hits += 1;
+        assert.ok(!init.body.includes(fakePassword), layout);
+        assert.ok(init.body.includes("[REDACTED:key]"), layout);
+        const { questions } = JSON.parse(init.body);
+        return Response.json({
+          answers: Object.fromEntries(Object.keys(questions).map((key) => [key, { noul: 0.2 }])),
+        });
+      },
+    };
+    assert.equal((await evaluateFixture(fixture, layout, conn)).redactions, hits, layout);
+    const exported = trainingExamples([fixture], layout, conn);
+    assert.ok(exported.length > 0, layout);
+    for (const example of exported) {
+      const state = JSON.stringify(example.state);
+      assert.ok(!state.includes(fakePassword), layout);
+      assert.ok(state.includes("[REDACTED:key]"), layout);
+    }
+  }
+});
+
 test("pairMetrics measures the one differing dimension and flags false positives", () => {
   const selected = [
     fx({ id: "d", riskLabels: { destructive: true }, expected: "deny" }),

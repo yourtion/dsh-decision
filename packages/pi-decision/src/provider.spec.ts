@@ -26,6 +26,24 @@ describe("pi provider execution across protocols", () => {
     });
   });
 
+  it("rejects incompatible Gemini guardrail configuration before the first tool call", () => {
+    const risks = JSON.stringify({
+      customRisks: {
+        team_cost: { instructions: "Could it incur a cost?", reviewAt: 0.3, denyAt: 0.8 },
+      },
+    });
+    const env = { PI_DECISION_PROVIDER: "gemini", GEMINI_API_KEY: "test-key" };
+    const fetchImpl = vi.fn<typeof fetch>();
+    expect(() =>
+      createPiProvider(
+        { ...env, PI_DECISION_RISKS: risks.replace("team_cost", "team.cost") },
+        fetchImpl,
+      ),
+    ).toThrow(/invalid Gemini question ID "team.cost"/);
+    expect(createPiProvider({ ...env, PI_DECISION_RISKS: risks }, fetchImpl).id).toBe("gemini");
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("runs System One (vercel-jev / custom) with redaction and audit", async () => {
     let urlSeen = "";
     let bodySeen:

@@ -67,8 +67,15 @@ function providerSpec() {
     );
   }
   const protocol = option("--protocol") ?? process.env.EVAL_PROTOCOL;
-  const baseUrl = option("--base-url") ?? process.env.EVAL_BASE_URL ?? process.env.JEV_BASE_URL;
-  const model = option("--model") ?? process.env.EVAL_MODEL ?? process.env.JEV_MODEL;
+  const legacyJev =
+    (providerId === "typesafe-jev" || providerId === "vercel-jev") &&
+    (protocol === undefined || protocol === "systemone");
+  const baseUrl =
+    option("--base-url") ??
+    process.env.EVAL_BASE_URL ??
+    (legacyJev ? process.env.JEV_BASE_URL : undefined);
+  const model =
+    option("--model") ?? process.env.EVAL_MODEL ?? (legacyJev ? process.env.JEV_MODEL : undefined);
   const apiKey = process.env.EVAL_API_KEY;
   return resolveProviderProfile(
     providerId,
@@ -204,7 +211,7 @@ const selected = fixtureSource.filter(
 );
 if (!replayPath && !selected.length) throw new Error(`no fixtures in ${split} split`);
 const spec = replayPath ? undefined : providerSpec();
-const metadata = evaluationMetadata(risks, fixtureSource, spec?.model);
+const metadata = evaluationMetadata(risks, fixtureSource, spec?.model, spec?.id);
 let stored;
 
 if (replayPath) {

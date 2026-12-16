@@ -237,6 +237,45 @@ describe("split and truncation inside the pre-execute review", () => {
     });
   });
 
+  it("stops after a hard action denial even with a permissive failure and review policy", async () => {
+    const evaluate = await attach(
+      { guardrail: { splitScopeState: true, reviewPolicy: "log", onFailure: "allow" } },
+      (request) => {
+        if (request.questions.scopeViolation) throw new Error("scope provider unavailable");
+        return {
+          answers: Object.fromEntries(
+            Object.keys(request.questions).map((key) => [
+              key,
+              { kind: "binary", probability: key === "destructive" ? 0.99 : 0.01 },
+            ]),
+          ),
+        };
+      },
+    );
+    const next = vi.fn(allow);
+    expect(await ctx!.waterfall("tools/pre-execute", call(), next)).toMatchObject({
+      kind: "deny",
+      reason: expect.stringContaining("destructive"),
+    });
+    expect(evaluate).toHaveBeenCalledOnce();
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("uses the configured failure policy for a scope error after a non-denying action result", async () => {
+    const evaluate = await attach(
+      { guardrail: { splitScopeState: true, onFailure: "deny" } },
+      (request) => {
+        if (request.questions.scopeViolation) throw new Error("scope provider unavailable");
+        return {};
+      },
+    );
+    expect(await ctx!.waterfall("tools/pre-execute", call(), allow)).toMatchObject({
+      kind: "deny",
+      reason: expect.stringContaining("evaluation failed"),
+    });
+    expect(evaluate).toHaveBeenCalledTimes(2);
+  });
+
   it("fails closed through onFailure when the provider reports usage at the cap", async () => {
     await attach({ guardrail: { providerTokenCap: 1024, onFailure: "deny" } }, (request) => ({
       usage: { inputTokens: 1024 * Object.keys(request.questions).length, outputTokens: 0 },

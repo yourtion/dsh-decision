@@ -97,6 +97,18 @@ export function resolvePiRisks(env: NodeJS.ProcessEnv): ResolvedGuardrailRisks {
       throw new Error("pi-decision: PI_DECISION_RISKS is not valid JSON.", { cause: error });
     }
   }
+  if (input && typeof input === "object" && !Array.isArray(input)) {
+    const keys = Object.keys(input);
+    const configKeys = ["risks", "customRisks", "allowBelow", "denyAt"];
+    const extraKeys = keys.filter((key) => !configKeys.includes(key));
+    if (extraKeys.length !== 0) {
+      if (extraKeys.length === keys.length) {
+        // Earlier documentation described PI_DECISION_RISKS as a custom-risk map.
+        return resolveGuardrailRisks({ customRisks: input as GuardrailRisksInput["customRisks"] });
+      }
+      throw new Error(`pi-decision: unknown PI_DECISION_RISKS fields: ${extraKeys.join(", ")}.`);
+    }
+  }
   return resolveGuardrailRisks(input);
 }
 

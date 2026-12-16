@@ -713,6 +713,47 @@ describe("DSH event seam integration", () => {
     }
   });
 
+  it.each(["shadow", "enforce"] as const)(
+    "contains trace subscriber failures in %s mode",
+    async (mode) => {
+      const ctx = await layer({ mode, audit: { enabled: false } });
+      const listener = vi.fn(async () => {
+        throw new Error("subscriber failure");
+      });
+      const onUnhandled = vi.fn();
+      process.on("unhandledRejection", onUnhandled);
+      try {
+        ctx.on("decision/trace", listener);
+        const decision = await ctx.waterfall(
+          "tools/pre-execute",
+          { name: "sample", arguments: {}, signal },
+          async () => ({ kind: "allow" }),
+        );
+        expect(decision.kind).toBe("allow");
+        await vi.waitFor(() => expect(listener).toHaveBeenCalledOnce());
+        await new Promise<void>((done) => setImmediate(done));
+        expect(onUnhandled).not.toHaveBeenCalled();
+      } finally {
+        process.off("unhandledRejection", onUnhandled);
+        await ctx.fiber.dispose();
+      }
+    },
+  );
+
+  it("validates configured Gemini guardrail keys before plugin startup", () => {
+    expect(() =>
+      resolveConfig({
+        provider: "gemini",
+        providers: { gemini: { preset: "gemini" } },
+        guardrail: {
+          customRisks: {
+            "team.cost": { instructions: "Does it incur a cost?", reviewAt: 0.3, denyAt: 0.8 },
+          },
+        },
+      }),
+    ).toThrow(/invalid Gemini question ID "team.cost"/);
+  });
+
   it("reviewPolicy: log lets review-band verdicts proceed and records the applied action", async () => {
     const events: DecisionTraceRecord[] = [];
     const ctx = await layer(

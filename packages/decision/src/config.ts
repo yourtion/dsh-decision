@@ -12,6 +12,7 @@ import { defaultAuditPath } from "./trace/trace.js";
 import { TOOL_EFFECTS, type ToolEffect } from "./policy/tool-effect.js";
 import {
   resolveProviderProfile,
+  validateGuardrailProvider,
   type ProviderProfileConfig,
   type ResolvedProviderProfile,
 } from "./protocols/index.js";
@@ -50,8 +51,8 @@ export interface GuardrailConfig {
   /**
    * Ask the five action dimensions against `{sourcePolicy, tool, arguments}` only and
    * scopeViolation in a second call that also carries the request. Keeps request
-   * keywords from contaminating action judgments on small encoder models; costs two
-   * provider calls per review. See docs/eval-context-strategies.md.
+   * keywords from contaminating action judgments on small encoder models. A hard
+   * denial from the first call skips the scope request. See docs/eval-context-strategies.md.
    */
   readonly splitScopeState?: boolean;
   /**
@@ -585,8 +586,15 @@ export function resolveConfig(config: Config): ResolvedConfig {
   }
   const providers = Object.fromEntries(providersEntries);
 
+  const provider = config.provider ?? Object.keys(providers)[0] ?? "vercel-jev";
+  if (guardrail.enabled && Object.hasOwn(providers, provider)) {
+    validateGuardrailProvider(
+      providers[provider]!,
+      guardrail.risks.map(({ key }) => key),
+    );
+  }
   return {
-    provider: config.provider ?? Object.keys(providers)[0] ?? "vercel-jev",
+    provider,
     providers,
     timeoutMs,
     permission,

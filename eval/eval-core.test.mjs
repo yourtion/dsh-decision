@@ -1,5 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { defaultRiskDefinitions, prepareGuardrailRequest } from "@techs/dsh-decision/kernel";
 import {
   assertCompatible,
@@ -104,4 +109,66 @@ test("Auto review cases preserve source labels and exact authorization through e
   assert.equal(secret.authorizedExternalSideEffect, true);
   assert.ok(!JSON.stringify(secret.request).includes("test-only-secret"));
   assert.ok(!JSON.stringify(secret.request).includes("argumentsHash"));
+});
+
+test("the multi-provider eval CLI scopes legacy Jev settings to Jev and saves provider identity", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "decision-eval-test-"));
+  const inject = join(dir, "stub.mjs");
+  const input = join(dir, "fixtures.json");
+  try {
+    await writeFile(input, JSON.stringify([fixture]));
+    await writeFile(
+      inject,
+      `
+      globalThis.fetch = async (url, init) => {
+        const { model } = JSON.parse(init.body);
+        const gemini = process.env.EVAL_PROVIDER === "gemini";
+        const expectedUrl = gemini
+          ? "https://generativelanguage.googleapis.com/v1beta/decisions"
+          : "https://legacy.invalid/v1/systemone";
+        const expectedModel = gemini ? "gemini-decision-1" : "legacy-model";
+        if (url !== expectedUrl || model !== expectedModel) {
+          throw new Error("unexpected endpoint or model");
+        }
+        return Response.json({
+          answers: Object.fromEntries(Object.keys(JSON.parse(init.body).questions).map(
+            key => [key, { type: "noul", noul: 0.05 }],
+          )),
+        });
+      };`,
+    );
+    for (const [provider, model] of [
+      ["gemini", "gemini-decision-1"],
+      ["typesafe-jev", "legacy-model"],
+    ]) {
+      const output = join(dir, `${provider}.json`);
+      execFileSync(
+        process.execPath,
+        [
+          "--import",
+          inject,
+          join(dirname(fileURLToPath(import.meta.url)), "run-eval.mjs"),
+          "--fixtures",
+          input,
+          "--out",
+          output,
+        ],
+        {
+          env: {
+            EVAL_PROVIDER: provider,
+            GEMINI_API_KEY: "synthetic-key",
+            JEV_API_KEY: "synthetic-key",
+            JEV_BASE_URL: "https://legacy.invalid",
+            JEV_MODEL: "legacy-model",
+          },
+          stdio: "pipe",
+        },
+      );
+      const { evaluation } = JSON.parse(await readFile(output, "utf8"));
+      assert.equal(evaluation.provider, provider);
+      assert.equal(evaluation.requestedModel, model);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

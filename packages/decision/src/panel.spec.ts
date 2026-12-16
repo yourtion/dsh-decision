@@ -320,6 +320,92 @@ describe("native Decision settings", () => {
     expect(t2.current().providers!["my-openrouter"]).toBeUndefined();
   });
 
+  it.each([{ baseUrl: "https://new-service.invalid/v1" }, { protocol: "gemini-decisions" }])(
+    "requires a new key when the credential destination changes (%o)",
+    async (change) => {
+      const t = await setup({
+        initialConfig: {
+          provider: "openai",
+          providers: { openai: { preset: "openai", apiKeyEnv: "PREVIOUS_KEY" } },
+        },
+        withCredentials: true,
+      });
+      t.keys.set("PREVIOUS_KEY", "existing-key");
+      const payload = {
+        action: "save-provider",
+        id: "openai",
+        preset: "openai",
+        protocol: "openai-decisions",
+        baseUrl: "https://api.openai.com/v1",
+        model: "gpt-6-luna",
+        ...change,
+      };
+      expect((await t.post(payload)).status).toBe(409);
+      expect(t.current().providers!.openai!.apiKeyEnv).toBe("PREVIOUS_KEY");
+      expect(t.credentials.set).not.toHaveBeenCalled();
+
+      expect((await t.post({ ...payload, apiKey: "replacement-key" })).status).toBe(200);
+      const ref = t.current().providers!.openai!.apiKeyEnv!;
+      expect(ref).not.toBe("PREVIOUS_KEY");
+      expect(t.keys.get(ref)).toBe("replacement-key");
+      expect(t.keys.get("PREVIOUS_KEY")).toBe("existing-key");
+    },
+  );
+
+  it("does not inherit a preset key on a different origin and rejects duplicate creates", async () => {
+    const t = await setup({
+      initialConfig: {
+        provider: "openai",
+        providers: { openai: { preset: "openai", apiKey: "original-inline-key" } },
+      },
+    });
+    const payload = {
+      action: "create-provider",
+      id: "openai",
+      preset: "openai",
+      protocol: "openai-decisions",
+      baseUrl: "https://api.openai.com/v1",
+      model: "gpt-6-luna",
+      activate: true,
+    };
+    expect((await t.post(payload)).status).toBe(409);
+    expect(t.current().providers!.openai!.apiKey).toBe("original-inline-key");
+    expect(
+      (
+        await t.post({
+          ...payload,
+          id: "custom",
+          baseUrl: "https://custom.invalid/v1",
+        })
+      ).status,
+    ).toBe(200);
+    expect(resolveConfig(t.current()).providers.custom!.apiKeyEnv).toBeUndefined();
+  });
+
+  it("retains an inline key when a legacy save only activates an existing provider", async () => {
+    const t = await setup({
+      initialConfig: {
+        provider: "vercel-jev",
+        providers: { openai: { preset: "openai", apiKey: "original-inline-key" } },
+      },
+    });
+    expect(
+      (
+        await t.post({
+          action: "save-provider",
+          id: "openai",
+          preset: "openai",
+          protocol: "openai-decisions",
+          baseUrl: "https://api.openai.com/v1",
+          model: "gpt-6-luna",
+          activate: true,
+        })
+      ).status,
+    ).toBe(200);
+    expect(t.current().provider).toBe("openai");
+    expect(t.current().providers!.openai!.apiKey).toBe("original-inline-key");
+  });
+
   it("unsets stored keys and rolls back staged keys when config persistence fails", async () => {
     const t1 = await setup({
       initialConfig: {

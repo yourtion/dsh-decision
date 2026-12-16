@@ -28,4 +28,9 @@ export {
   resolveProviderProfile,
   type ResolveProviderProfileOptions,
 } from "./presets.js";
-export { BUILTIN_PROTOCOLS, ProtocolRegistry, createDefaultProtocolRegistry } from "./registry.js";
+export {
+  BUILTIN_PROTOCOLS,
+  ProtocolRegistry,
+  createDefaultProtocolRegistry,
+  validateGuardrailProvider,
+} from "./registry.js";

@@ -49,7 +49,7 @@ All environment variables:
 | `PI_DECISION_TOOLS`       | All tools       | Comma-separated exact tool names, such as `bash,write`                         |
 | `PI_DECISION_ON_FAILURE`  | `allow`         | Stance when a judgment request fails: `allow`, `ask`, or `deny`                |
 | `PI_DECISION_OUTBOUND`    | `redact`        | Mask recognizable secret patterns; `raw` sends unchanged input                 |
-| `PI_DECISION_RISKS`       | None            | JSON custom risk dimensions, like dsh `guardrail.customRisks`                  |
+| `PI_DECISION_RISKS`       | None            | JSON with `risks` and/or `customRisks`, or a flat map of custom risks          |
 | `PI_DECISION_AUDIT`       | `on`            | Set to `off` to disable audit records                                          |
 | `PI_DECISION_AUDIT_PATH`  | XDG state path  | Audit JSONL path                                                               |
 

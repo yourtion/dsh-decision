@@ -49,7 +49,7 @@ pi -e ./packages/pi-decision
 | `PI_DECISION_TOOLS`       | 空=全部        | 逗号分隔的准确工具名，如 `bash,write`                                               |
 | `PI_DECISION_ON_FAILURE`  | `allow`        | 判断请求失败时的策略：`allow` / `ask` / `deny`                                      |
 | `PI_DECISION_OUTBOUND`    | `redact`       | 出站脱敏：掩码密钥形态内容；`raw` 原样发出                                          |
-| `PI_DECISION_RISKS`       | 无             | 自定义风险维度（JSON，与 dsh `guardrail.customRisks` 同形）                         |
+| `PI_DECISION_RISKS`       | 无             | JSON 对象，支持 `risks` 和 `customRisks`，也可直接传自定义维度表                    |
 | `PI_DECISION_AUDIT`       | `on`           | `off` 关闭审计记录                                                                  |
 | `PI_DECISION_AUDIT_PATH`  | XDG state      | 审计 JSONL 路径（默认 `pi-audit.jsonl`）                                            |
 
